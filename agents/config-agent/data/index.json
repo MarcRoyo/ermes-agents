@@ -1,0 +1,15 @@
+{
+  "intent": "index",
+  "threshold": 0.7,
+  "utterances": [
+    "Voldria indexar noves dades",
+    "Indexa dades noves",
+    "indexa",
+    "Voldria indexar la base de dades",
+    "Necessito indexar noves dades",
+    "Vull re-indexar les taules",
+    "Hola Ermes, podries indexar la base de dades?",
+    "Puc indexar noves dades?",
+    "Com puc indexar noves dades?"
+  ]
+}

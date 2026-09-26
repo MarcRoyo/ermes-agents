@@ -1,0 +1,12 @@
+{
+  "intent": "hora",
+  "utterances": [
+    "Quina hora es?",
+    "Sabs quina hora es?",
+    "Digues-me la hora exacta?",
+    "Quin dia es avui?",
+    "Sabs l'hora?",
+    "Vaig tard?",
+    "Sabs si es molt tard?"
+  ]
+}

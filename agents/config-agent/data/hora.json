@@ -1,0 +1,30 @@
+{
+  "intent": "hora",
+  "threshold": 0.7,
+  "utterances": [
+    "Quina hora es?",
+    "Sabs quina hora es?",
+    "Digues-me la hora exacta?",
+    "Quin dia es avui?",
+    "Sabs l'hora?",
+    "Vaig tard?",
+    "Sabs si es molt tard?",
+    "Quina hora tinc?",
+    "Em pots dir l'hora?",
+    "Quina hora marca el rellotge?",
+    "Quin dia de la setmana es avui?",
+    "Quin dia del mes es avui?",
+    "Quin any estem?",
+    "Quina data es avui?",
+    "Quin dia es avui al calendari?",
+    "Em pots informar de l'hora actual?",
+    "Quina hora es ara mateix?",
+    "Quin dia es avui segons el calendari?",
+    "Quina data tenim avui?",
+    "Quin dia de la setmana es avui segons el calendari?",
+    "Quin any es segons el calendari?",
+    "Quina hora es segons el rellotge?",
+    "Em pots dir la hora, sisplau?",
+    "Hola, Ermes. Em pots dir l'hora, sisplau?"
+  ]
+}

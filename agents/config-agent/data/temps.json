@@ -1,0 +1,12 @@
+{
+  "intent": "temps",
+  "threshold": 0.7,
+  "utterances": [
+    "Sabs si farà sol avui?",
+    "Quin temps fa?",
+    "Que està plobent?",
+    "Que plou molt?",
+    "Farà calor avui?",
+    "Quina metorologia tenim avui?"
+  ]
+}

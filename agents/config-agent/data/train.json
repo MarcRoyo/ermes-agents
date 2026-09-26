@@ -1,0 +1,12 @@
+{
+  "intent": "train",
+  "threshold": 0.7,
+  "utterances": [
+    "Voldria entrenar el meu intent classifier",
+    "Vull fer l'entrenament novament per reconeixer millor les intencions",
+    "Vull activar el training",
+    "Activa el training",
+    "train",
+    "Activa de nou el training"
+  ]
+}

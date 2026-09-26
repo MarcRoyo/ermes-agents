@@ -1,0 +1,18 @@
+{
+  "intent": "para-musica",
+  "threshold": 0.7,
+  "utterances": [
+    "Para!",
+    "Para la musica sisplau",
+    "Prou!",
+    "Podries parar la musica?",
+    "Podries aturar la musica sisplau?",
+    "Para la musica",
+    "Silenci!",
+    "Silenci",
+    "Atura la musica",
+    "Atura la cançó",
+    "Para aquesta cançó",
+    "Ja n'hi ha prou"
+  ]
+}
