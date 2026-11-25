@@ -23,7 +23,7 @@ from a2a.utils import new_agent_text_message
 
 class MusicAgent:
     def __init__(self, logger: logging.Logger = None):
-        self.mcp_client = Client("http://localhost:8182/mcp")
+        self.mcp_client = Client(os.environ["MCP_SERVER_URL"])
         self.server = self.build_a2a_server()
         self.mixer = None
         self.music_list = Queue()
