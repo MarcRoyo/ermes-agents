@@ -5,7 +5,7 @@ WORKDIR /home/user/app
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY FinancialAgent.py .
+COPY FinancialAgent.py xls_markdown.py journal_entries.py journal_query.py ./
 
 USER user
 EXPOSE 9997
