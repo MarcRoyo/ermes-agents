@@ -3,5 +3,4 @@ a2a-sdk[http-server]==0.3.22
 xlrd==2.0.2
 deltalake==1.2.1
 pyarrow==22.0.0
-duckdb==1.4.4
-sqlglot==28.6.0
+mcp==1.22.0

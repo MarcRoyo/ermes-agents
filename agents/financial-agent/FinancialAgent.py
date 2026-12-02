@@ -6,9 +6,9 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from struct import error as StructError
+from typing import Annotated
 from uuid import UUID
 
-import duckdb
 import uvicorn
 from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.apps import A2AStarletteApplication
@@ -17,18 +17,32 @@ from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.tasks import InMemoryTaskStore
 from a2a.types import AgentCapabilities, AgentCard, AgentSkill, DataPart, Part
 from a2a.utils import new_agent_text_message
-from deltalake.exceptions import DeltaError, TableNotFoundError
-from pydantic import BaseModel, Field, ValidationError
-from sqlglot.errors import SqlglotError
+from deltalake.exceptions import DeltaError
+from pydantic import BaseModel, Field, StringConstraints, ValidationError
 from xlrd import XLRDError
 from xlrd.compdoc import CompDocError
 
-from journal_entries import import_statements, parse_statement, read_journal_entries
-from journal_query import generate_sql, query_markdown
+from categories import CategoryRequest, ParentCategoryNotFound, add_category
+from data_selection_client import (
+    DataSelection,
+    DataSelectionError,
+    DataSelectionTableMissing,
+    assign_journal_category,
+    auto_categorize_journal_entries,
+    select_data,
+)
+from journal_entries import InvalidMovement, import_statements, new_import, parse_statement
+from journal_query import category_distribution_sql, generate_sql
 from xls_markdown import MarkdownLimitExceeded, markdown_cell, table_row, xls_to_markdown
 
 PORT = 9997
+ADD_CATEGORY = "add_category"
+AUTO_CATEGORIZE_JOURNAL_ENTRIES = "auto_categorize_journal_entries"
+ASSIGN_JOURNAL_CATEGORY = "assign_journal_category"
+LIST_CATEGORIES = "list_categories"
+CATEGORY_LIST_COMMANDS = {LIST_CATEGORIES, "list categories"}
 QUERY_JOURNAL_ENTRIES = "query_journal_entries"
+JOURNAL_CATEGORY_DISTRIBUTION = "journal_category_distribution"
 READ_ATTACHED_FILE = "read_attached_file"
 IMPORT_ATTACHED_FILE = "import_attached_file"
 MAX_MARKDOWN_BYTES = 256 * 1024
@@ -49,6 +63,14 @@ class AttachmentReference(BaseModel):
     file_id: UUID
 
 
+class JournalSelectionRequest(BaseModel):
+    selection_id: UUID
+
+
+class AssignJournalCategoryRequest(JournalSelectionRequest):
+    category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
 class ReadAttachmentRequest(BaseModel):
     session_id: str = Field(min_length=1, max_length=256)
     attachments: list[AttachmentReference] = Field(min_length=1, max_length=10)
@@ -58,77 +80,138 @@ ACCOUNTING_COMMANDS = {LIST_ACCOUNTING_ENTRIES, "list accounting entries"}
 ACCOUNTING_TITLE = "Journal entries"
 
 
+def render_table(selection: DataSelection, title: str | None = None) -> tuple[str, dict]:
+    columns = selection.columns
+    rows = [["" if value is None else value for value in row] for row in selection.rows]
+    width = len(columns)
+    lines = [title, ""] if title else []
+    lines.extend([
+        table_row(columns, width),
+        table_row(["---"] * width, width),
+        *(table_row(row, width) for row in rows),
+    ])
+    if selection.truncated:
+        lines.extend(["", f"Showing the first {len(rows)} rows. Narrow the query to see more."])
+    return "\n".join(lines), {
+        "format": "table",
+        "title": title,
+        "columns": columns,
+        "rows": rows,
+        "selection_id": selection.id,
+        "truncated": selection.truncated,
+    }
+
+
 class FinancialAgent:
     def invoke(self, message: str) -> str:
-        if message.strip().casefold() not in ACCOUNTING_COMMANDS:
-            return f"Supported command: {LIST_ACCOUNTING_ENTRIES}"
-
-        response, _ = self.list_accounting_entries()
-        return response
+        command = message.strip().casefold()
+        if command in ACCOUNTING_COMMANDS:
+            return self.list_accounting_entries()[0]
+        if command in CATEGORY_LIST_COMMANDS:
+            return self.list_categories()[0]
+        return f"Supported commands: {LIST_ACCOUNTING_ENTRIES}, {LIST_CATEGORIES}."
 
     def list_accounting_entries(self) -> tuple[str, dict | None]:
+        return self.list_selection(
+            "SELECT * FROM journal_entries", ACCOUNTING_TITLE,
+            "There are no entries in `journal_entries` yet.",
+        )
+
+    def list_categories(self) -> tuple[str, dict | None]:
+        return self.list_selection(
+            "SELECT * FROM categories ORDER BY sort_order, name, id", "Categories",
+            "There are no categories yet.",
+        )
+
+    def list_selection(self, query: str, title: str, empty_message: str) -> tuple[str, dict | None]:
+        try:
+            selection = select_data(query)
+        except DataSelectionTableMissing:
+            return empty_message, None
+        except DataSelectionError:
+            logging.getLogger(__name__).exception("Could not retrieve %s from MCP", title)
+            return f"Could not read {title.lower()}.", None
+        text, table = render_table(selection, title)
+        return (text if selection.rows else empty_message), table
+
+    def add_category(self, request: CategoryRequest) -> str:
         root = os.getenv("ERMES_FINANCIAL_DATA_ROOT")
         if not root:
-            return "Journal storage is unavailable.", None
+            return "Category storage is unavailable."
 
         try:
-            table = read_journal_entries(Path(root))
-        except TableNotFoundError:
-            return "There are no entries in `journal_entries` yet.", None
+            category_id = add_category(Path(root), request)
+        except ParentCategoryNotFound:
+            return "The parent category does not exist."
         except (DeltaError, OSError, ValueError):
-            logging.getLogger(__name__).exception("Could not read journal_entries")
-            return "Could not read `journal_entries`.", None
+            logging.getLogger(__name__).exception("Could not write categories")
+            return "Could not save the category."
 
-        if table.num_rows == 0:
-            return "There are no entries in `journal_entries` yet.", None
+        return f"Added category with ID `{category_id}`."
 
-        columns = table.column_names
-        rows = [
-            ["" if value is None else str(value) for value in (row[column] for column in columns)]
-            for row in table.to_pylist()
-        ]
-        width = len(columns)
-        markdown = "\n".join([
-            ACCOUNTING_TITLE,
-            "",
-            table_row(columns, width),
-            table_row(["---"] * width, width),
-            *(table_row(row, width) for row in rows),
-        ])
-        return markdown, {
-            "format": "table",
-            "title": ACCOUNTING_TITLE,
-            "columns": columns,
-            "rows": rows,
-        }
+    def assign_journal_category(self, request: AssignJournalCategoryRequest) -> str:
+        try:
+            assignment = assign_journal_category(str(request.selection_id), request.category)
+        except DataSelectionError as exc:
+            return str(exc)
+        label = "entry" if assignment.updated_rows == 1 else "entries"
+        return f'Assigned category "{assignment.category_name}" to {assignment.updated_rows} journal {label}.'
 
-    def query_journal_entries(self, question: str) -> str:
-        root = os.getenv("ERMES_FINANCIAL_DATA_ROOT")
+    def auto_categorize_journal_entries(self, request: JournalSelectionRequest) -> str:
+        try:
+            result = auto_categorize_journal_entries(str(request.selection_id))
+        except DataSelectionError as exc:
+            return str(exc)
+        response = (
+            f"Categorized **{result.updated_rows}** journal entries. "
+            f"Already categorized: **{result.already_categorized_rows}**. "
+            f"No matching rule: **{result.unmatched_rows}**. "
+            f"Conflicts: **{result.conflicting_rows}**."
+        )
+        if result.skipped_inference_rules:
+            response += f" Skipped **{result.skipped_inference_rules}** rules that require inference."
+        return response
+
+    def query_journal_entries(self, question: str) -> tuple[str, dict | None]:
         model_url = os.getenv("LLAMA_BASE_URL")
-        if not root or not model_url:
-            return "Journal queries are unavailable."
+        if not model_url:
+            return "Journal queries are unavailable.", None
         if not question.strip():
-            return "Enter a question about your journal entries."
-
-        try:
-            table = read_journal_entries(Path(root))
-        except TableNotFoundError:
-            return "There are no entries in `journal_entries` yet."
-        except (DeltaError, OSError, ValueError):
-            logging.getLogger(__name__).exception("Could not read journal_entries")
-            return "Could not read `journal_entries`."
+            return "Enter a question about your journal entries.", None
 
         try:
             sql = generate_sql(question, model_url)
             if not isinstance(sql, str):
                 raise ValueError("Expected SQL text")
         except (OSError, ValueError, KeyError, IndexError, TypeError):
-            return "Could not translate the question into SQL."
+            return "Could not translate the question into SQL.", None
 
         try:
-            return query_markdown(table, sql)
-        except (ValueError, SqlglotError, duckdb.Error):
-            return "Could not run a supported journal query. Try specifying the dates, filters, or totals you want."
+            selection = select_data(sql)
+        except DataSelectionTableMissing:
+            return "There are no entries in `journal_entries` yet.", None
+        except DataSelectionError:
+            return (
+                "Could not run a supported journal query. Try specifying the dates, filters, or totals you want.",
+                None,
+            )
+        text, table = render_table(selection)
+        return (text if selection.rows else "No matching journal entries."), table
+
+    def journal_category_distribution(self, question: str) -> tuple[str, dict | None]:
+        model_url = os.getenv("LLAMA_BASE_URL")
+        if not model_url:
+            return "Journal category distribution is unavailable.", None
+        try:
+            sql = category_distribution_sql(question, model_url)
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            return "Could not determine the date range. Try specifying the dates explicitly.", None
+        text, table = self.list_selection(
+            sql, "Journal entries by category", "No matching journal entries.",
+        )
+        if table is not None:
+            table.pop("selection_id")
+        return text, table
 
     def read_attached_file(self, request: ReadAttachmentRequest) -> str:
         root = os.getenv("ERMES_ATTACHMENT_ROOT")
@@ -190,44 +273,68 @@ class FinancialAgent:
             return "Journal import storage is unavailable."
 
         directory = Path(attachment_root) / sha256(request.session_id.encode()).hexdigest()
-        imported_at = datetime.now(timezone.utc)
-        statements = {}
+        statements = []
+        errors = []
         for index, attachment in enumerate(request.attachments, start=1):
-            try:
-                path = attachment_path(directory, attachment.file_id)
-                if path is None:
-                    return f"Attachment {index} is unavailable."
-                if path.suffix.casefold() != ".xls":
-                    return f"Attachment {index} must be an Excel .xls bank statement."
-                with path.open("rb") as file:
-                    data = file.read(MAX_XLS_BYTES + 1)
-            except OSError:
-                return f"Attachment {index} could not be read."
-
-            if len(data) > MAX_XLS_BYTES:
-                return f"Attachment {index} exceeds the 25 MiB workbook limit."
-            key = f"financial-workbook:{sha256(data).hexdigest()}"
-            if key in statements:
-                continue
-            try:
-                statements[key] = parse_statement(data, imported_at)
-            except WORKBOOK_ERRORS:
-                return (
-                    f"Attachment {index} could not be imported. "
-                    "Expected account details and bank movements with valid dates and amounts."
+            record = new_import(datetime.now(timezone.utc))
+            rows, error = self.prepare_import(directory, attachment, record)
+            if error:
+                record.update(
+                    status="failed", completed_at=datetime.now(timezone.utc), error_message=error,
                 )
+                errors.append(f"Attachment {index} {error}")
+            statements.append((record, rows))
 
         try:
-            imported, skipped = import_statements(Path(journal_root), statements)
+            imported, duplicate_count, duplicate_rows = import_statements(Path(journal_root), statements)
         except (DeltaError, OSError):
-            logging.getLogger(__name__).exception("Could not write journal_entries")
-            return "Could not save the import to `journal_entries`."
+            logging.getLogger(__name__).exception("Could not save attachment imports")
+            return "Could not finish saving the attachment imports. Check `data_imports` for their status."
 
-        duplicate_count = len(request.attachments) - len(statements) + skipped
+        if errors:
+            return "\n".join(errors)
         response = f"Imported **{imported}** movements into `journal_entries`."
         if duplicate_count:
             response += f" Skipped **{duplicate_count}** duplicate attachments."
+        if duplicate_rows:
+            response += f" Skipped **{duplicate_rows}** duplicate movements."
         return response
+
+    @staticmethod
+    def prepare_import(
+        directory: Path, attachment: AttachmentReference, record: dict,
+    ) -> tuple[list[dict], str | None]:
+        try:
+            path = attachment_path(directory, attachment.file_id)
+            if path is None:
+                return [], "is unavailable."
+            record["file_name"] = path.name.split("--", 1)[1]
+            with path.open("rb") as file:
+                data = file.read(MAX_XLS_BYTES + 1)
+        except OSError:
+            return [], "could not be read."
+
+        if len(data) > MAX_XLS_BYTES:
+            return [], "exceeds the 25 MiB workbook limit."
+        record["file_hash"] = sha256(data).hexdigest()
+        if path.suffix.casefold() != ".xls":
+            return [], "must be an Excel .xls bank statement."
+        error = "could not be imported. Expected account details and bank movements with valid dates and amounts."
+        try:
+            rows = parse_statement(data, record["created_at"])
+        except InvalidMovement as exc:
+            record.update(
+                source_scope=", ".join(sorted(exc.accounts)),
+                total_records=exc.total_records,
+                rejected_records=1,
+            )
+            return [], error
+        except WORKBOOK_ERRORS:
+            return [], error
+
+        accounts = sorted({row["account_number"] for row in rows})
+        record.update(source_scope=", ".join(accounts), total_records=len(rows))
+        return rows, None
 
     def build_a2a_server(self) -> A2AStarletteApplication:
         skill = AgentSkill(
@@ -258,15 +365,62 @@ class FinancialAgent:
             tags=["accounting", "finance", "sql"],
             examples=["Llista els assentaments comptables de novembre"],
         )
+        add_category_skill = AgentSkill(
+            id=ADD_CATEGORY,
+            name="Add category",
+            description=(
+                "Creates a journal category. Send a data part with skill, name, and type "
+                "(INCOME or EXPENSE). Optional fields are parent_id, description, is_active, and sort_order."
+            ),
+            tags=["accounting", "finance", "categories"],
+            examples=["Add an expense category named Groceries", "Afegeix una categoria de despeses"],
+        )
+        distribution_skill = AgentSkill(
+            id=JOURNAL_CATEGORY_DISTRIBUTION,
+            name="Journal entries by category",
+            description=(
+                "Shows journal entry counts and total amounts by category and currency. "
+                "Optionally filters by operation date; defaults to all dates."
+            ),
+            tags=["accounting", "finance", "categories"],
+            examples=[
+                "Digues quina distribució d'assentaments comptables tinc per categoria aquest novembre",
+                "Quina distribució d'assentaments comptables per categoria he tingut del 16 al 23 de novembre?",
+            ],
+        )
+        assign_journal_category_skill = AgentSkill(
+            id=ASSIGN_JOURNAL_CATEGORY,
+            name="Assign a category to selected journal entries",
+            description="Assigns an existing category by name or ID to the journal rows in a saved selection.",
+            tags=["accounting", "finance", "categories"],
+            examples=["Assign category Groceries to the previous selection"],
+        )
+        auto_categorize_skill = AgentSkill(
+            id=AUTO_CATEGORIZE_JOURNAL_ENTRIES,
+            name="Automatically categorize selected journal entries",
+            description="Applies published deterministic category rules to a saved journal selection.",
+            tags=["accounting", "finance", "categories"],
+            examples=["Categoritza automàticament els assentaments comptables de l’última selecció"],
+        )
+        list_categories_skill = AgentSkill(
+            id=LIST_CATEGORIES,
+            name="List categories",
+            description="Lists active and inactive journal categories in display order.",
+            tags=["accounting", "finance", "categories"],
+            examples=["List categories", "Llista les categories"],
+        )
         card = AgentCard(
             name="Financial Agent",
-            description="Reads accounting entries and imports bank statement attachments.",
+            description="Reads accounting entries, manages categories, and imports bank statement attachments.",
             url=os.getenv("FINANCIAL_AGENT_URL", f"http://localhost:{PORT}/"),
             version="1.0.0",
             default_input_modes=["text", "application/json"],
             default_output_modes=["text"],
             capabilities=AgentCapabilities(streaming=False),
-            skills=[skill, read_attachment_skill, import_attachment_skill, query_skill],
+            skills=[
+                skill, read_attachment_skill, import_attachment_skill, query_skill,
+                add_category_skill, list_categories_skill, assign_journal_category_skill, auto_categorize_skill, distribution_skill,
+            ],
         )
         return A2AStarletteApplication(
             agent_card=card,
@@ -291,11 +445,51 @@ class FinancialAgentExecutor(AgentExecutor):
                 if not isinstance(part.root, DataPart):
                     continue
                 skill = part.root.data.get("skill")
+                if skill == LIST_CATEGORIES:
+                    result, table = await asyncio.to_thread(self.agent.list_categories)
+                    await self.enqueue_result(event_queue, result, table)
+                    return
+                if skill == ADD_CATEGORY:
+                    try:
+                        request = CategoryRequest.model_validate(part.root.data)
+                    except ValidationError:
+                        result = (
+                            "Invalid category request. Supply a name and type (INCOME or EXPENSE), "
+                            "and valid optional fields."
+                        )
+                    else:
+                        result = await asyncio.to_thread(self.agent.add_category, request)
+                    await self.enqueue_result(event_queue, result)
+                    return
+                if skill == AUTO_CATEGORIZE_JOURNAL_ENTRIES:
+                    try:
+                        request = JournalSelectionRequest.model_validate(part.root.data)
+                    except ValidationError:
+                        result = "Supply a valid journal selection ID."
+                    else:
+                        result = await asyncio.to_thread(self.agent.auto_categorize_journal_entries, request)
+                    await self.enqueue_result(event_queue, result)
+                    return
+                if skill == ASSIGN_JOURNAL_CATEGORY:
+                    try:
+                        request = AssignJournalCategoryRequest.model_validate(part.root.data)
+                    except ValidationError:
+                        result = "Supply a valid selection ID and an existing category name or ID."
+                    else:
+                        result = await asyncio.to_thread(self.agent.assign_journal_category, request)
+                    await self.enqueue_result(event_queue, result)
+                    return
                 if skill == QUERY_JOURNAL_ENTRIES:
-                    result = await asyncio.to_thread(
+                    result, table = await asyncio.to_thread(
                         self.agent.query_journal_entries, context.get_user_input()
                     )
-                    await event_queue.enqueue_event(new_agent_text_message(result))
+                    await self.enqueue_result(event_queue, result, table)
+                    return
+                if skill == JOURNAL_CATEGORY_DISTRIBUTION:
+                    result, table = await asyncio.to_thread(
+                        self.agent.journal_category_distribution, context.get_user_input()
+                    )
+                    await self.enqueue_result(event_queue, result, table)
                     return
                 if not isinstance(skill, str) or skill not in attachment_handlers:
                     continue
@@ -311,17 +505,23 @@ class FinancialAgentExecutor(AgentExecutor):
         command = context.get_user_input()
         if command.strip().casefold() in ACCOUNTING_COMMANDS:
             result, table = await asyncio.to_thread(self.agent.list_accounting_entries)
+        elif command.strip().casefold() in CATEGORY_LIST_COMMANDS:
+            result, table = await asyncio.to_thread(self.agent.list_categories)
         else:
             result = self.agent.invoke(command)
             table = None
 
+        await self.enqueue_result(event_queue, result, table)
+
+    @staticmethod
+    async def enqueue_result(event_queue: EventQueue, result: str, table: dict | None = None) -> None:
         message = new_agent_text_message(result)
         if table is not None:
             message.parts.append(Part(root=DataPart(data=table)))
         await event_queue.enqueue_event(message)
 
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
-        raise NotImplementedError("The accounting entries listing completes immediately.")
+        raise NotImplementedError("Financial agent requests do not support cancellation.")
 
 
 if __name__ == "__main__":

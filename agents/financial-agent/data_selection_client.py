@@ -1,0 +1,116 @@
+import asyncio
+import os
+
+from anyio import BrokenResourceError, ClosedResourceError
+from httpx import HTTPError
+from mcp import ClientSession
+from mcp.client.streamable_http import streamablehttp_client
+from mcp.shared.exceptions import McpError
+from mcp.types import CallToolResult, TextContent
+from pydantic import BaseModel
+
+
+class DataSelectionError(RuntimeError):
+    pass
+
+
+class DataSelectionTableMissing(DataSelectionError):
+    pass
+
+
+class SelectionMetadata(BaseModel):
+    id: str
+
+
+class DataSelection(SelectionMetadata):
+    columns: list[str]
+    rows: list[list[str | None]]
+    truncated: bool
+
+
+class CategoryAssignment(BaseModel):
+    updated_rows: int
+    category_name: str
+
+
+class AutomaticCategoryAssignment(BaseModel):
+    updated_rows: int
+    already_categorized_rows: int
+    unmatched_rows: int
+    conflicting_rows: int
+    skipped_inference_rules: int
+
+
+def _check_result(result: CallToolResult, error: str) -> None:
+    if result.isError:
+        if any(
+            isinstance(part, TextContent) and "A requested financial table does not exist yet." in part.text
+            for part in result.content
+        ):
+            raise DataSelectionTableMissing
+        raise DataSelectionError(error)
+
+
+async def _request_selection(url: str, query: str) -> DataSelection:
+    async with asyncio.timeout(15):
+        async with streamablehttp_client(url) as (reader, writer, _):
+            async with ClientSession(reader, writer) as session:
+                await session.initialize()
+                result = await session.call_tool("create_data_selection", {"query": query})
+                if not result.isError:
+                    selection = SelectionMetadata.model_validate(result.structuredContent)
+                    result = await session.call_tool(
+                        "get_data_from_selection", {"selection_id": selection.id}
+                    )
+    _check_result(result, "MCP could not create or retrieve the financial data selection")
+    return DataSelection.model_validate(result.structuredContent)
+
+
+def select_data(query: str) -> DataSelection:
+    url = os.getenv("MCP_SERVER_URL")
+    if not url:
+        raise DataSelectionError("MCP_SERVER_URL is not configured")
+    try:
+        return asyncio.run(_request_selection(url, query))
+    except (
+        OSError, HTTPError, McpError, ValueError,
+        BrokenResourceError, ClosedResourceError, ExceptionGroup,
+    ) as exc:
+        raise DataSelectionError("Could not retrieve a financial data selection from MCP") from exc
+
+
+async def _update_journal_categories(url: str, tool: str, arguments: dict) -> dict:
+    async with asyncio.timeout(30):
+        async with streamablehttp_client(url) as (reader, writer, _):
+            async with ClientSession(reader, writer) as session:
+                await session.initialize()
+                result = await session.call_tool(tool, arguments)
+    if result.isError:
+        message = next((part.text for part in result.content if isinstance(part, TextContent)), None)
+        raise DataSelectionError(message or "Could not assign the category.")
+    return result.structuredContent or {}
+
+
+def assign_journal_category(selection_id: str, category: str) -> CategoryAssignment:
+    return update_journal_categories(
+        "assign_journal_category", {"selection_id": selection_id, "category": category}, CategoryAssignment,
+    )
+
+
+def auto_categorize_journal_entries(selection_id: str) -> AutomaticCategoryAssignment:
+    return update_journal_categories(
+        "auto_categorize_journal_entries", {"selection_id": selection_id}, AutomaticCategoryAssignment,
+    )
+
+
+def update_journal_categories[T: BaseModel](tool: str, arguments: dict, result_model: type[T]) -> T:
+    url = os.getenv("MCP_SERVER_URL")
+    if not url:
+        raise DataSelectionError("Journal category assignment is unavailable.")
+    try:
+        return result_model.model_validate(asyncio.run(_update_journal_categories(url, tool, arguments)))
+    except (
+        OSError, HTTPError, McpError, ValueError,
+        BrokenResourceError, ClosedResourceError, ExceptionGroup,
+    ) as exc:
+        raise DataSelectionError("Could not complete the journal category assignment.") from exc

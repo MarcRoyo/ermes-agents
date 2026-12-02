@@ -1,8 +1,12 @@
 import io
+import json
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from fcntl import LOCK_EX, flock
+from hashlib import sha256
 from pathlib import Path
+from secrets import randbits
+from uuid import UUID
 
 import pyarrow as pa
 import xlrd
@@ -24,13 +28,46 @@ JOURNAL_SCHEMA = pa.schema([
     ("currency", pa.string()),
     ("account_holder", pa.string()),
     ("imported_at", pa.timestamp("us", tz="UTC")),
+    ("category_id", pa.string()),
+    ("category_name", pa.string()),
+    ("record_fingerprint", pa.string()),
+    ("record_id", pa.string()),
+    ("import_id", pa.string()),
 ])
+IMPORT_SCHEMA = pa.schema([
+    ("import_id", pa.string()),
+    ("target_table", pa.string()),
+    ("source_system", pa.string()),
+    ("source_scope", pa.string()),
+    ("file_name", pa.string()),
+    ("file_hash", pa.string()),
+    ("status", pa.string()),
+    ("total_records", pa.int64()),
+    ("inserted_records", pa.int64()),
+    ("duplicate_records", pa.int64()),
+    ("rejected_records", pa.int64()),
+    ("conflicting_records", pa.int64()),
+    ("created_at", pa.timestamp("us", tz="UTC")),
+    ("completed_at", pa.timestamp("us", tz="UTC")),
+    ("error_message", pa.string()),
+])
+FINGERPRINT_FIELDS = (
+    "operation_date", "description", "value_date", "amount", "balance",
+    "reference_1", "reference_2", "account_number",
+)
 MOVEMENT_COLUMNS = BANK_COLUMNS + ("referencia 1", "referencia 2")
 ACCOUNT_FIELDS = {
     "cuenta": "account_number",
     "divisa": "currency",
     "titular": "account_holder",
 }
+
+
+class InvalidMovement(ValueError):
+    def __init__(self, total_records: int, accounts: set[str]):
+        self.total_records = total_records
+        self.accounts = accounts
+        super().__init__("Invalid bank movement row")
 
 
 def statement_date(value: str):
@@ -46,11 +83,12 @@ def statement_amount(value: str) -> Decimal:
     cents = amount.quantize(Decimal("0.01"))
     if not amount.is_finite() or amount != cents or abs(cents) >= Decimal("1e18"):
         raise ValueError("Invalid monetary value")
-    return cents
+    return cents.copy_abs() if cents.is_zero() else cents
 
 
 def parse_statement(data: bytes, imported_at: datetime) -> list[dict]:
     entries = []
+    accounts = set()
     with xlrd.open_workbook(
         file_contents=data, logfile=io.StringIO(), on_demand=True, ragged_rows=True,
     ) as workbook:
@@ -70,9 +108,10 @@ def parse_statement(data: bytes, imported_at: datetime) -> list[dict]:
             if len(metadata) != len(ACCOUNT_FIELDS):
                 raise ValueError("Missing account details")
 
+            accounts.add(metadata["account_number"])
             for _, values in rows:
                 if not 5 <= len(values) <= 7:
-                    raise ValueError("Unexpected bank movement row")
+                    raise InvalidMovement(len(entries) + 1, accounts)
                 operation_date, description, value_date, amount, balance, ref1, ref2 = (
                     values + [""] * (7 - len(values))
                 )
@@ -89,41 +128,156 @@ def parse_statement(data: bytes, imported_at: datetime) -> list[dict]:
                         **metadata,
                     })
                 except (InvalidOperation, ValueError) as exc:
-                    raise ValueError("Invalid movement date or amount") from exc
+                    raise InvalidMovement(len(entries) + 1, accounts) from exc
             workbook.unload_sheet(index)
     if not entries:
         raise ValueError("No bank movements found")
     return entries
 
 
-def read_journal_entries(root: Path) -> pa.Table:
-    return DeltaTable(str(root / "journal_entries")).to_pyarrow_table()
+def movement_fingerprint(row: dict) -> str:
+    values = [row[field] for field in FINGERPRINT_FIELDS]
+    payload = json.dumps(values, default=str, ensure_ascii=False, separators=(",", ":"))
+    return sha256(payload.encode("utf-8")).hexdigest()
 
 
-def import_statements(root: Path, statements: dict[str, list[dict]]) -> tuple[int, int]:
+def existing_fingerprints(journal: DeltaTable | None) -> set[str]:
+    if journal is None:
+        return set()
+    dataset = journal.to_pyarrow_dataset()
+    columns = list(FINGERPRINT_FIELDS)
+    if "record_fingerprint" in dataset.schema.names:
+        columns.append("record_fingerprint")
+    return {
+        row.get("record_fingerprint") or movement_fingerprint(row)
+        for batch in dataset.to_batches(columns=columns)
+        for row in batch.to_pylist()
+    }
+
+
+def uuid7(created_at: datetime) -> str:
+    # Python 3.13 lacks uuid.uuid7. Set the RFC 9562 timestamp, version, and variant.
+    milliseconds = int(created_at.timestamp() * 1000)
+    value = (milliseconds << 80) | (7 << 76) | (randbits(12) << 64)
+    value |= (2 << 62) | randbits(62)
+    return str(UUID(int=value))
+
+
+def new_import(created_at: datetime) -> dict:
+    return {
+        "import_id": uuid7(created_at),
+        "target_table": "journal_entries",
+        "source_system": "bank_statement",
+        "status": "running",
+        "total_records": 0,
+        "inserted_records": 0,
+        "duplicate_records": 0,
+        "rejected_records": 0,
+        "conflicting_records": 0,
+        "created_at": created_at,
+    }
+
+
+def finish_imports(audit: DeltaTable, journal: DeltaTable | None) -> None:
+    running = audit.to_pyarrow_table(
+        columns=["import_id"], filters=[("status", "=", "running")],
+    )
+    for import_id in running.column("import_id").to_pylist():
+        committed = journal is not None and journal.transaction_version(import_id) is not None
+        completed_at = datetime.now(timezone.utc).isoformat()
+        updates = {
+            "inserted_records": "total_records - duplicate_records" if committed else "0",
+            "status": "'completed'" if committed else "'failed'",
+            "completed_at": f"CAST('{completed_at}' AS TIMESTAMP)",
+        }
+        if not committed:
+            updates["error_message"] = "'Could not save the import to journal_entries.'"
+        audit.update(
+            predicate=f"import_id = '{UUID(import_id)}' AND status = 'running'",
+            updates=updates,
+        )
+
+
+def import_statements(root: Path, statements: list[tuple[dict, list[dict]]]) -> tuple[int, int, int]:
     root.mkdir(parents=True, exist_ok=True)
     path = str(root / "journal_entries")
+    audit_path = str(root / "data_imports")
 
-    # Serialize the check and commit across agent processes sharing this volume.
+    # Serialize duplicate detection, both writes, and recovery across agent processes.
     with (root / ".journal_entries.lock").open("a") as lock:
         flock(lock, LOCK_EX)
-        table = DeltaTable(path) if DeltaTable.is_deltatable(path) else None
-        pending = {
-            key: rows for key, rows in statements.items()
-            if table is None or table.transaction_version(key) is None
-        }
-        imported = sum(len(rows) for rows in pending.values())
+        journal = DeltaTable(path) if DeltaTable.is_deltatable(path) else None
+        if DeltaTable.is_deltatable(audit_path):
+            finish_imports(DeltaTable(audit_path), journal)
+
+        invalid_batch = any(record["status"] == "failed" for record, _ in statements)
+        pending = []
+        seen = set()
+        duplicate_files = 0
+        for record, rows in statements:
+            if record["status"] == "failed":
+                continue
+            key = f"financial-workbook:{record['file_hash']}"
+            if invalid_batch:
+                record.update(
+                    status="cancelled",
+                    completed_at=datetime.now(timezone.utc),
+                    error_message="Another attachment in this request failed validation.",
+                )
+            elif key in seen or (journal is not None and journal.transaction_version(key) is not None):
+                record.update(
+                    status="duplicate", duplicate_records=len(rows),
+                    completed_at=datetime.now(timezone.utc),
+                )
+                duplicate_files += 1
+            else:
+                pending.append((record, key, rows))
+                seen.add(key)
+
+        inserted_rows = []
+        duplicate_rows = 0
         if pending:
-            # Record workbook fingerprints atomically with the rows.
+            fingerprints = existing_fingerprints(journal)
+            inserted_at = datetime.now(timezone.utc)
+            for record, _, rows in pending:
+                for row in rows:
+                    fingerprint = movement_fingerprint(row)
+                    if fingerprint in fingerprints:
+                        record["duplicate_records"] += 1
+                        continue
+                    fingerprints.add(fingerprint)
+                    inserted_rows.append({
+                        **row,
+                        "record_fingerprint": fingerprint,
+                        "record_id": uuid7(inserted_at),
+                        "import_id": record["import_id"],
+                    })
+                duplicate_rows += record["duplicate_records"]
+
+        write_deltalake(
+            audit_path,
+            pa.Table.from_pylist([record for record, _ in statements], schema=IMPORT_SCHEMA),
+            mode="append",
+        )
+        if not pending:
+            return 0, duplicate_files, 0
+
+        # The journal commit records both fingerprints and import IDs. Recovery can
+        # determine the outcome even if the process stops between Delta commits.
+        transactions = [
+            Transaction(app_id, 1)
+            for record, key, _ in pending
+            for app_id in (key, record["import_id"])
+        ]
+        try:
             write_deltalake(
                 path,
-                pa.Table.from_pylist(
-                    [row for rows in pending.values() for row in rows],
-                    schema=JOURNAL_SCHEMA,
-                ),
+                pa.Table.from_pylist(inserted_rows, schema=JOURNAL_SCHEMA),
                 mode="append",
-                commit_properties=CommitProperties(
-                    app_transactions=[Transaction(key, 1) for key in pending],
-                ),
+                schema_mode="merge",
+                commit_properties=CommitProperties(app_transactions=transactions),
             )
-        return imported, len(statements) - len(pending)
+        finally:
+            journal = DeltaTable(path) if DeltaTable.is_deltatable(path) else None
+            finish_imports(DeltaTable(audit_path), journal)
+        return len(inserted_rows), duplicate_files, duplicate_rows

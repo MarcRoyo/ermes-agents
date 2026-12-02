@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: '3'
+
+vars:
+  CATEGORY_RULES_DIR:
+    sh: 'printf "%s/config-agent/category-rules" "${ERMES_DATA_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/ermes}"'
+  DEFAULT_RULES_FILE: '{{.CATEGORY_RULES_DIR}}/v1.category-rules.json'
+  DEFAULT_RULES_SCHEMA: '{{.CATEGORY_RULES_DIR}}/category-rules.schema.json'
+
+tasks:
+  category-rules:setup:
+    desc: Install the category rules maintenance dependencies
+    cmds:
+      - python3 -m venv .venv
+      - .venv/bin/python -m pip install jsonschema==4.25.1 deltalake==1.2.1 pyarrow==22.0.0
+
+  category-rules:validate:
+    desc: Validate a rules JSON file (optional FILE=path and SCHEMA=path)
+    env:
+      CATEGORY_RULES_FILE: '{{.FILE | default .DEFAULT_RULES_FILE}}'
+      CATEGORY_RULES_SCHEMA: '{{.SCHEMA | default .DEFAULT_RULES_SCHEMA}}'
+    cmds:
+      - .venv/bin/python agents/financial-agent/category_rules_admin.py validate
+
+  category-rules:import:
+    desc: Validate and publish a rules JSON file to Delta (optional FILE=path and SCHEMA=path)
+    env:
+      CATEGORY_RULES_FILE: '{{.FILE | default .DEFAULT_RULES_FILE}}'
+      CATEGORY_RULES_SCHEMA: '{{.SCHEMA | default .DEFAULT_RULES_SCHEMA}}'
+    cmds:
+      - .venv/bin/python agents/financial-agent/category_rules_admin.py import
+
+  category-rules:clean:
+    desc: Delete all published rules from the category_rules Delta table
+    cmds:
+      - .venv/bin/python agents/financial-agent/category_rules_admin.py clean
