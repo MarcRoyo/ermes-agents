@@ -27,6 +27,9 @@ filters as an inclusive start and exclusive end date. For example, November 2026
 operation_date >= DATE '2026-11-01' AND operation_date < DATE '2026-12-01'.
 For text containment, use a case-insensitive literal substring match:
 contains(lower(description), lower('EL CORTE')).
+For a journal entry ID or UUID, use exact equality on record_id and copy the
+complete UUID into the SQL literal. Use import_id or category_id only when the
+user explicitly refers to an import or category ID.
 Use the column the user names. A Catalan "descripció" or Spanish "concepto"
 means description. Use the same containment expression for other text columns
 such as reference_1, reference_2, account_number, currency, or account_holder.
@@ -68,6 +71,10 @@ novembre", use November 16 and November 23 of the same year."""
     if end is not None:
         conditions.append(f"operation_date <= DATE '{end.isoformat()}'")
     filters = " WHERE " + " AND ".join(conditions) if conditions else ""
+    return category_totals_sql(filters)
+
+
+def category_totals_sql(filters: str = "") -> str:
     return (
         "SELECT COALESCE(category_name, 'Uncategorized') AS category_name, "
         "COUNT(*) AS entry_count, SUM(amount) AS total_amount, currency "

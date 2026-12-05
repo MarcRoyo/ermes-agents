@@ -22,26 +22,30 @@ from pydantic import BaseModel, Field, StringConstraints, ValidationError
 from xlrd import XLRDError
 from xlrd.compdoc import CompDocError
 
+from bank_account_query import BankAccountFilters
 from categories import CategoryRequest, ParentCategoryNotFound, add_category
 from data_selection_client import (
     DataSelection,
     DataSelectionError,
     DataSelectionTableMissing,
     assign_journal_category,
+    assign_journal_category_by_record_id,
     auto_categorize_journal_entries,
     select_data,
 )
 from journal_entries import InvalidMovement, import_statements, new_import, parse_statement
-from journal_query import category_distribution_sql, generate_sql
+from journal_query import category_distribution_sql, category_totals_sql, generate_sql
 from xls_markdown import MarkdownLimitExceeded, markdown_cell, table_row, xls_to_markdown
 
 PORT = 9997
 ADD_CATEGORY = "add_category"
 AUTO_CATEGORIZE_JOURNAL_ENTRIES = "auto_categorize_journal_entries"
 ASSIGN_JOURNAL_CATEGORY = "assign_journal_category"
+ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID = "assign_journal_category_by_record_id"
 LIST_CATEGORIES = "list_categories"
 CATEGORY_LIST_COMMANDS = {LIST_CATEGORIES, "list categories"}
 QUERY_JOURNAL_ENTRIES = "query_journal_entries"
+QUERY_BANK_ACCOUNTS = "query_bank_accounts"
 JOURNAL_CATEGORY_DISTRIBUTION = "journal_category_distribution"
 READ_ATTACHED_FILE = "read_attached_file"
 IMPORT_ATTACHED_FILE = "import_attached_file"
@@ -68,6 +72,11 @@ class JournalSelectionRequest(BaseModel):
 
 
 class AssignJournalCategoryRequest(JournalSelectionRequest):
+    category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class AssignJournalRecordCategoryRequest(BaseModel):
+    record_id: UUID
     category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
@@ -123,6 +132,12 @@ class FinancialAgent:
             "There are no categories yet.",
         )
 
+    def query_bank_accounts(self, filters: BankAccountFilters) -> tuple[str, dict | None]:
+        return self.list_selection(
+            filters.to_sql(), "Comptes bancaris",
+            "No hi ha comptes bancaris que coincideixin amb la consulta.",
+        )
+
     def list_selection(self, query: str, title: str, empty_message: str) -> tuple[str, dict | None]:
         try:
             selection = select_data(query)
@@ -157,6 +172,13 @@ class FinancialAgent:
         label = "entry" if assignment.updated_rows == 1 else "entries"
         return f'Assigned category "{assignment.category_name}" to {assignment.updated_rows} journal {label}.'
 
+    def assign_journal_category_by_record_id(self, request: AssignJournalRecordCategoryRequest) -> str:
+        try:
+            assignment = assign_journal_category_by_record_id(str(request.record_id), request.category)
+        except DataSelectionError as exc:
+            return str(exc)
+        return f'He assignat la categoria «{assignment.category_name}» a l’assentament `{request.record_id}`.'
+
     def auto_categorize_journal_entries(self, request: JournalSelectionRequest) -> str:
         try:
             result = auto_categorize_journal_entries(str(request.selection_id))
@@ -172,19 +194,27 @@ class FinancialAgent:
             response += f" Skipped **{result.skipped_inference_rules}** rules that require inference."
         return response
 
-    def query_journal_entries(self, question: str) -> tuple[str, dict | None]:
-        model_url = os.getenv("LLAMA_BASE_URL")
-        if not model_url:
-            return "Journal queries are unavailable.", None
-        if not question.strip():
-            return "Enter a question about your journal entries.", None
-
-        try:
-            sql = generate_sql(question, model_url)
-            if not isinstance(sql, str):
-                raise ValueError("Expected SQL text")
-        except (OSError, ValueError, KeyError, IndexError, TypeError):
-            return "Could not translate the question into SQL.", None
+    def query_journal_entries(
+        self, question: str, *, record_id: str | None = None,
+    ) -> tuple[str, dict | None]:
+        if record_id is not None:
+            try:
+                identifier = UUID(record_id)
+            except (ValueError, TypeError, AttributeError):
+                return "Supply a valid journal entry record ID.", None
+            sql = f"SELECT * FROM journal_entries WHERE record_id = '{identifier}'"
+        else:
+            model_url = os.getenv("LLAMA_BASE_URL")
+            if not model_url:
+                return "Journal queries are unavailable.", None
+            if not question.strip():
+                return "Enter a question about your journal entries.", None
+            try:
+                sql = generate_sql(question, model_url)
+                if not isinstance(sql, str):
+                    raise ValueError("Expected SQL text")
+            except (OSError, ValueError, KeyError, IndexError, TypeError):
+                return "Could not translate the question into SQL.", None
 
         try:
             selection = select_data(sql)
@@ -198,7 +228,18 @@ class FinancialAgent:
         text, table = render_table(selection)
         return (text if selection.rows else "No matching journal entries."), table
 
-    def journal_category_distribution(self, question: str) -> tuple[str, dict | None]:
+    def journal_category_distribution(
+        self, question: str, *, selection_id: str | None = None,
+    ) -> tuple[str, dict | None]:
+        if selection_id is not None:
+            try:
+                selection = select_data(category_totals_sql(), selection_id=selection_id)
+            except DataSelectionError:
+                return "Torna a seleccionar els assentaments comptables abans d’agrupar-los.", None
+            text, table = render_table(selection, "Journal entries by category")
+            table.pop("selection_id")
+            return (text if selection.rows else "No matching journal entries."), table
+
         model_url = os.getenv("LLAMA_BASE_URL")
         if not model_url:
             return "Journal category distribution is unavailable.", None
@@ -365,6 +406,16 @@ class FinancialAgent:
             tags=["accounting", "finance", "sql"],
             examples=["Llista els assentaments comptables de novembre"],
         )
+        bank_accounts_skill = AgentSkill(
+            id=QUERY_BANK_ACCOUNTS,
+            name="Query bank accounts",
+            description=(
+                "Lists the registered bank accounts. The optional filters object supports exact matches "
+                "on record_id, iban, account_holder, bank_name, bic, currency, account_type, alias, and is_active."
+            ),
+            tags=["banking", "finance"],
+            examples=["Digues quins comptes bancaris tinc", "Mostra els comptes actius en EUR"],
+        )
         add_category_skill = AgentSkill(
             id=ADD_CATEGORY,
             name="Add category",
@@ -395,6 +446,12 @@ class FinancialAgent:
             tags=["accounting", "finance", "categories"],
             examples=["Assign category Groceries to the previous selection"],
         )
+        assign_record_category_skill = AgentSkill(
+            id=ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID,
+            name="Assign a category to a journal entry by record ID",
+            description="Resolves an existing category by name or ID and assigns it to a single journal entry.",
+            tags=["accounting", "finance", "categories"],
+        )
         auto_categorize_skill = AgentSkill(
             id=AUTO_CATEGORIZE_JOURNAL_ENTRIES,
             name="Automatically categorize selected journal entries",
@@ -418,8 +475,9 @@ class FinancialAgent:
             default_output_modes=["text"],
             capabilities=AgentCapabilities(streaming=False),
             skills=[
-                skill, read_attachment_skill, import_attachment_skill, query_skill,
-                add_category_skill, list_categories_skill, assign_journal_category_skill, auto_categorize_skill, distribution_skill,
+                skill, read_attachment_skill, import_attachment_skill, query_skill, bank_accounts_skill,
+                add_category_skill, list_categories_skill, assign_journal_category_skill, assign_record_category_skill,
+                auto_categorize_skill, distribution_skill,
             ],
         )
         return A2AStarletteApplication(
@@ -470,6 +528,15 @@ class FinancialAgentExecutor(AgentExecutor):
                         result = await asyncio.to_thread(self.agent.auto_categorize_journal_entries, request)
                     await self.enqueue_result(event_queue, result)
                     return
+                if skill == ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID:
+                    try:
+                        request = AssignJournalRecordCategoryRequest.model_validate(part.root.data)
+                    except ValidationError:
+                        result = "Indica un UUID d’assentament vàlid i el nom o ID d’una categoria."
+                    else:
+                        result = await asyncio.to_thread(self.agent.assign_journal_category_by_record_id, request)
+                    await self.enqueue_result(event_queue, result)
+                    return
                 if skill == ASSIGN_JOURNAL_CATEGORY:
                     try:
                         request = AssignJournalCategoryRequest.model_validate(part.root.data)
@@ -479,15 +546,27 @@ class FinancialAgentExecutor(AgentExecutor):
                         result = await asyncio.to_thread(self.agent.assign_journal_category, request)
                     await self.enqueue_result(event_queue, result)
                     return
+                if skill == QUERY_BANK_ACCOUNTS:
+                    try:
+                        filters = BankAccountFilters.model_validate(part.root.data.get("filters", {}))
+                    except ValidationError:
+                        await self.enqueue_result(event_queue, "Indica filtres de comptes bancaris vàlids.")
+                        return
+                    result, table = await asyncio.to_thread(self.agent.query_bank_accounts, filters)
+                    await self.enqueue_result(event_queue, result, table)
+                    return
                 if skill == QUERY_JOURNAL_ENTRIES:
                     result, table = await asyncio.to_thread(
-                        self.agent.query_journal_entries, context.get_user_input()
+                        self.agent.query_journal_entries,
+                        context.get_user_input(),
+                        record_id=part.root.data.get("record_id"),
                     )
                     await self.enqueue_result(event_queue, result, table)
                     return
                 if skill == JOURNAL_CATEGORY_DISTRIBUTION:
                     result, table = await asyncio.to_thread(
-                        self.agent.journal_category_distribution, context.get_user_input()
+                        self.agent.journal_category_distribution, context.get_user_input(),
+                        selection_id=part.root.data.get("selection_id"),
                     )
                     await self.enqueue_result(event_queue, result, table)
                     return

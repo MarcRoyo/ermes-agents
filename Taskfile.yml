@@ -8,6 +8,11 @@ vars:
   DEFAULT_RULES_FILE: '{{.CATEGORY_RULES_DIR}}/v1.category-rules.json'
   DEFAULT_RULES_SCHEMA: '{{.CATEGORY_RULES_DIR}}/category-rules.schema.json'
 
+  BANK_ACCOUNTS_DIR:
+    sh: 'printf "%s/config-agent/bank-accounts" "${ERMES_DATA_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/ermes}"'
+  DEFAULT_ACCOUNTS_FILE: '{{.BANK_ACCOUNTS_DIR}}/v1.bank-accounts.json'
+  DEFAULT_ACCOUNTS_SCHEMA: '{{.BANK_ACCOUNTS_DIR}}/bank-accounts.schema.json'
+
 tasks:
   category-rules:setup:
     desc: Install the category rules maintenance dependencies
@@ -35,3 +40,28 @@ tasks:
     desc: Delete all published rules from the category_rules Delta table
     cmds:
       - .venv/bin/python agents/financial-agent/category_rules_admin.py clean
+
+  bank-accounts:setup:
+    desc: Install the bank account maintenance dependencies
+    deps: [category-rules:setup]
+
+  bank-accounts:validate:
+    desc: Validate a bank accounts JSON file (optional FILE=path and SCHEMA=path)
+    env:
+      BANK_ACCOUNTS_FILE: '{{.FILE | default .DEFAULT_ACCOUNTS_FILE}}'
+      BANK_ACCOUNTS_SCHEMA: '{{.SCHEMA | default .DEFAULT_ACCOUNTS_SCHEMA}}'
+    cmds:
+      - .venv/bin/python agents/financial-agent/bank_accounts_admin.py validate
+
+  bank-accounts:import:
+    desc: Import new bank accounts into Delta (optional FILE=path and SCHEMA=path)
+    env:
+      BANK_ACCOUNTS_FILE: '{{.FILE | default .DEFAULT_ACCOUNTS_FILE}}'
+      BANK_ACCOUNTS_SCHEMA: '{{.SCHEMA | default .DEFAULT_ACCOUNTS_SCHEMA}}'
+    cmds:
+      - .venv/bin/python agents/financial-agent/bank_accounts_admin.py import
+
+  bank-accounts:clean:
+    desc: Delete all rows from the bank_accounts Delta table
+    cmds:
+      - .venv/bin/python agents/financial-agent/bank_accounts_admin.py clean

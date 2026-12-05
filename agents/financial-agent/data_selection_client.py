@@ -51,12 +51,15 @@ def _check_result(result: CallToolResult, error: str) -> None:
         raise DataSelectionError(error)
 
 
-async def _request_selection(url: str, query: str) -> DataSelection:
+async def _request_selection(url: str, query: str, selection_id: str | None) -> DataSelection:
     async with asyncio.timeout(15):
         async with streamablehttp_client(url) as (reader, writer, _):
             async with ClientSession(reader, writer) as session:
                 await session.initialize()
-                result = await session.call_tool("create_data_selection", {"query": query})
+                arguments = {"query": query}
+                if selection_id is not None:
+                    arguments["selection_id"] = selection_id
+                result = await session.call_tool("create_data_selection", arguments)
                 if not result.isError:
                     selection = SelectionMetadata.model_validate(result.structuredContent)
                     result = await session.call_tool(
@@ -66,12 +69,12 @@ async def _request_selection(url: str, query: str) -> DataSelection:
     return DataSelection.model_validate(result.structuredContent)
 
 
-def select_data(query: str) -> DataSelection:
+def select_data(query: str, *, selection_id: str | None = None) -> DataSelection:
     url = os.getenv("MCP_SERVER_URL")
     if not url:
         raise DataSelectionError("MCP_SERVER_URL is not configured")
     try:
-        return asyncio.run(_request_selection(url, query))
+        return asyncio.run(_request_selection(url, query, selection_id))
     except (
         OSError, HTTPError, McpError, ValueError,
         BrokenResourceError, ClosedResourceError, ExceptionGroup,
@@ -94,6 +97,14 @@ async def _update_journal_categories(url: str, tool: str, arguments: dict) -> di
 def assign_journal_category(selection_id: str, category: str) -> CategoryAssignment:
     return update_journal_categories(
         "assign_journal_category", {"selection_id": selection_id, "category": category}, CategoryAssignment,
+    )
+
+
+def assign_journal_category_by_record_id(record_id: str, category: str) -> CategoryAssignment:
+    return update_journal_categories(
+        "assign_journal_category_by_record_id",
+        {"record_id": record_id, "category": category},
+        CategoryAssignment,
     )
 
 
