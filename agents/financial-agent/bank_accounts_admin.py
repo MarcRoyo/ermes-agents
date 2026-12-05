@@ -12,17 +12,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError
 
 
-ACCOUNT_SCHEMA = pa.schema([
-    pa.field("record_id", pa.string(), nullable=False),
-    pa.field("iban", pa.string(), nullable=False),
-    pa.field("account_holder", pa.string(), nullable=False),
-    ("bank_name", pa.string()),
-    ("bic", pa.string()),
-    ("currency", pa.string()),
-    ("account_type", pa.string()),
-    ("alias", pa.string()),
-    pa.field("is_active", pa.bool_(), nullable=False),
-])
+from bank_accounts import ACCOUNT_SCHEMA, ensure_balance_column, normalize_iban
 
 
 def load_accounts(file_path: Path, schema_path: Path) -> list[dict]:
@@ -35,7 +25,7 @@ def load_accounts(file_path: Path, schema_path: Path) -> list[dict]:
     ibans = set()
     for index, account in enumerate(document["accounts"]):
         row = {key: value.strip() if isinstance(value, str) else value for key, value in account.items()}
-        iban = "".join(row["iban"].split()).upper()
+        iban = normalize_iban(row["iban"])
         if iban in ibans:
             raise ValueError(f"Duplicate IBAN at accounts[{index}].iban.")
         ibans.add(iban)
@@ -54,10 +44,11 @@ def import_accounts(financial_root: Path, accounts: list[dict]) -> tuple[int, in
     with (financial_root / ".bank_accounts.lock").open("a") as lock:
         flock(lock, LOCK_EX)
         exists = DeltaTable.is_deltatable(path)
-        existing_ibans = (
-            set(DeltaTable(path).to_pyarrow_table(columns=["iban"])["iban"].to_pylist())
-            if exists else set()
-        )
+        existing_ibans = set()
+        if exists:
+            table = DeltaTable(path)
+            ensure_balance_column(table)
+            existing_ibans = set(table.to_pyarrow_table(columns=["iban"])["iban"].to_pylist())
         new_rows = [
             {**account, "record_id": str(uuid4())}
             for account in accounts

@@ -13,6 +13,7 @@ import xlrd
 from deltalake import DeltaTable, write_deltalake
 from deltalake.transaction import CommitProperties, Transaction
 
+from bank_accounts import refresh_journal_balances
 from xls_markdown import BANK_COLUMNS, split_statement, sheet_rows
 
 
@@ -178,12 +179,23 @@ def new_import(created_at: datetime) -> dict:
     }
 
 
-def finish_imports(audit: DeltaTable, journal: DeltaTable | None) -> None:
+def finish_imports(root: Path, audit: DeltaTable, journal: DeltaTable | None) -> None:
     running = audit.to_pyarrow_table(
-        columns=["import_id"], filters=[("status", "=", "running")],
+        columns=["import_id", "source_scope"], filters=[("status", "=", "running")],
     )
+    committed_ids = set()
+    accounts = set()
+    for record in running.to_pylist():
+        import_id = record["import_id"]
+        if journal is not None and journal.transaction_version(import_id) is not None:
+            committed_ids.add(import_id)
+            if record["source_scope"]:
+                accounts.update(record["source_scope"].split(", "))
+    if journal is not None:
+        refresh_journal_balances(root, journal, accounts)
+
     for import_id in running.column("import_id").to_pylist():
-        committed = journal is not None and journal.transaction_version(import_id) is not None
+        committed = import_id in committed_ids
         completed_at = datetime.now(timezone.utc).isoformat()
         updates = {
             "inserted_records": "total_records - duplicate_records" if committed else "0",
@@ -203,17 +215,18 @@ def import_statements(root: Path, statements: list[tuple[dict, list[dict]]]) -> 
     path = str(root / "journal_entries")
     audit_path = str(root / "data_imports")
 
-    # Serialize duplicate detection, both writes, and recovery across agent processes.
+    # Serialize duplicate detection, writes, and recovery across agent processes.
     with (root / ".journal_entries.lock").open("a") as lock:
         flock(lock, LOCK_EX)
         journal = DeltaTable(path) if DeltaTable.is_deltatable(path) else None
         if DeltaTable.is_deltatable(audit_path):
-            finish_imports(DeltaTable(audit_path), journal)
+            finish_imports(root, DeltaTable(audit_path), journal)
 
         invalid_batch = any(record["status"] == "failed" for record, _ in statements)
         pending = []
         seen = set()
         duplicate_files = 0
+        duplicate_accounts = set()
         for record, rows in statements:
             if record["status"] == "failed":
                 continue
@@ -230,7 +243,9 @@ def import_statements(root: Path, statements: list[tuple[dict, list[dict]]]) -> 
                     completed_at=datetime.now(timezone.utc),
                 )
                 duplicate_files += 1
+                duplicate_accounts.update(row["account_number"] for row in rows)
             else:
+                record["source_scope"] = ", ".join(sorted({row["account_number"] for row in rows}))
                 pending.append((record, key, rows))
                 seen.add(key)
 
@@ -253,6 +268,9 @@ def import_statements(root: Path, statements: list[tuple[dict, list[dict]]]) -> 
                         "import_id": record["import_id"],
                     })
                 duplicate_rows += record["duplicate_records"]
+
+        if journal is not None:
+            refresh_journal_balances(root, journal, duplicate_accounts)
 
         write_deltalake(
             audit_path,
@@ -279,5 +297,5 @@ def import_statements(root: Path, statements: list[tuple[dict, list[dict]]]) -> 
             )
         finally:
             journal = DeltaTable(path) if DeltaTable.is_deltatable(path) else None
-            finish_imports(DeltaTable(audit_path), journal)
+            finish_imports(root, DeltaTable(audit_path), journal)
         return len(inserted_rows), duplicate_files, duplicate_rows
