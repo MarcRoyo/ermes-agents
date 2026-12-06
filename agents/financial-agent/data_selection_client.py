@@ -82,7 +82,7 @@ def select_data(query: str, *, selection_id: str | None = None) -> DataSelection
         raise DataSelectionError("Could not retrieve a financial data selection from MCP") from exc
 
 
-async def _update_journal_categories(url: str, tool: str, arguments: dict) -> dict:
+async def _call_data_tool(url: str, tool: str, arguments: dict) -> dict:
     async with asyncio.timeout(30):
         async with streamablehttp_client(url) as (reader, writer, _):
             async with ClientSession(reader, writer) as session:
@@ -90,7 +90,7 @@ async def _update_journal_categories(url: str, tool: str, arguments: dict) -> di
                 result = await session.call_tool(tool, arguments)
     if result.isError:
         message = next((part.text for part in result.content if isinstance(part, TextContent)), None)
-        raise DataSelectionError(message or "Could not assign the category.")
+        raise DataSelectionError(message or "MCP could not save the requested change.")
     return result.structuredContent or {}
 
 
@@ -119,9 +119,32 @@ def update_journal_categories[T: BaseModel](tool: str, arguments: dict, result_m
     if not url:
         raise DataSelectionError("Journal category assignment is unavailable.")
     try:
-        return result_model.model_validate(asyncio.run(_update_journal_categories(url, tool, arguments)))
+        return result_model.model_validate(asyncio.run(_call_data_tool(url, tool, arguments)))
     except (
         OSError, HTTPError, McpError, ValueError,
         BrokenResourceError, ClosedResourceError, ExceptionGroup,
     ) as exc:
         raise DataSelectionError("Could not complete the journal category assignment.") from exc
+
+
+def check_financial_record(kind: str, fields: dict) -> None:
+    call_financial_record_tool("check_financial_record", kind, fields, "valid")
+
+
+def create_financial_record(kind: str, fields: dict) -> None:
+    call_financial_record_tool("create_financial_record", kind, fields, "saved")
+
+
+def call_financial_record_tool(tool: str, kind: str, fields: dict, expected: str) -> None:
+    url = os.getenv("MCP_SERVER_URL")
+    if not url:
+        raise DataSelectionError("El servei de dades no està disponible.")
+    try:
+        result = asyncio.run(_call_data_tool(url, tool, {"kind": kind, "fields": fields}))
+    except (
+        OSError, HTTPError, McpError, ValueError,
+        BrokenResourceError, ClosedResourceError, ExceptionGroup,
+    ) as exc:
+        raise DataSelectionError("No s’ha pogut connectar amb el servei de dades.") from exc
+    if result.get(expected) is not True:
+        raise DataSelectionError("El servei de dades no ha confirmat l’operació.")

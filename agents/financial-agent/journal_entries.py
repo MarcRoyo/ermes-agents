@@ -5,7 +5,6 @@ from decimal import Decimal, InvalidOperation
 from fcntl import LOCK_EX, flock
 from hashlib import sha256
 from pathlib import Path
-from secrets import randbits
 from uuid import UUID
 
 import pyarrow as pa
@@ -14,6 +13,7 @@ from deltalake import DeltaTable, write_deltalake
 from deltalake.transaction import CommitProperties, Transaction
 
 from bank_accounts import refresh_journal_balances
+from financial_ids import uuid7
 from xls_markdown import BANK_COLUMNS, split_statement, sheet_rows
 
 
@@ -154,14 +154,6 @@ def existing_fingerprints(journal: DeltaTable | None) -> set[str]:
         for batch in dataset.to_batches(columns=columns)
         for row in batch.to_pylist()
     }
-
-
-def uuid7(created_at: datetime) -> str:
-    # Python 3.13 lacks uuid.uuid7. Set the RFC 9562 timestamp, version, and variant.
-    milliseconds = int(created_at.timestamp() * 1000)
-    value = (milliseconds << 80) | (7 << 76) | (randbits(12) << 64)
-    value |= (2 << 62) | randbits(62)
-    return str(UUID(int=value))
 
 
 def new_import(created_at: datetime) -> dict:

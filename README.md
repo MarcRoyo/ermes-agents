@@ -312,3 +312,43 @@ config.yaml
 Persistent service data should also live outside the repository, under `ERMES_DATA_ROOT`.
 
 This keeps source code and runtime data separated.
+## Patrimony tables
+
+Each table has its own JSON and schema under `$ERMES_DATA_ROOT/config-agent`:
+
+| Table | Editable JSON |
+| --- | --- |
+| `assets` | `assets/v1.assets.json` |
+| `liabilities` | `liabilities/v1.liabilities.json` |
+| `investment_accounts` | `investment-accounts/v1.investment-accounts.json` |
+| `managed_investment_accounts` | `managed-investment-accounts/v1.managed-investment-accounts.json` |
+| `brokerage_investment_accounts` | `brokerage-investment-accounts/v1.brokerage-investment-accounts.json` |
+
+Use `task patrimony:setup`, `task patrimony:validate` and `task patrimony:import`.
+Validation and import read all five files together and accept `CONFIG_DIR=...`
+to point to another directory with the same layout. Importing the empty templates
+creates the five Delta tables in `$ERMES_DATA_ROOT/financial-agent/data`.
+`task patrimony:clean` deletes the rows from all five tables.
+
+The importer generates UUIDv7 primary keys and UTC creation and update timestamps.
+To link rows across the five files, assign a `ref` to an asset or investment account
+and use `@ref` in the corresponding foreign key field. Use the existing UUID
+to link a row already in Delta. An institution UUID is optional.
+
+For a managed portfolio, add an `assets` row with `ref: "portfolio"` and
+`asset_type: "investment_account"`. Add an `investment_accounts` row with
+`ref: "managed"`, `asset_id: "@portfolio"`, and
+`investment_account_type: "managed"`. Then add a `managed_investment_accounts`
+row with `investment_account_id: "@managed"`.
+
+All optional fields can be omitted. Monetary fields support two decimal places,
+and return and volatility fields support eight. Set valuation timestamps with a
+timezone, such as `2026-12-06T12:00:00+01:00`. Store return and volatility values
+as ratios, so `0.05` represents 5%.
+
+Imports append new rows. Assets and liabilities with identical field values are
+reused on repeat imports. Investment account and subtype rows are unique by their
+parent UUID. An import fails if an existing extension for that parent has different
+values. Submit each new investment account with its matching subtype in the same
+import. If an import is interrupted between Delta commits, the next import
+resumes it using the original generated IDs.

@@ -33,6 +33,7 @@ from data_selection_client import (
     auto_categorize_journal_entries,
     select_data,
 )
+from financial_entry import FIELDS as FINANCIAL_ENTRY_FIELDS, entry_turn
 from journal_entries import InvalidMovement, import_statements, new_import, parse_statement
 from journal_query import category_distribution_sql, category_totals_sql, generate_sql
 from xls_markdown import MarkdownLimitExceeded, markdown_cell, table_row, xls_to_markdown
@@ -137,6 +138,28 @@ class FinancialAgent:
             filters.to_sql(), "Comptes bancaris",
             "No hi ha comptes bancaris que coincideixin amb la consulta.",
         )
+
+    def query_patrimony(self, view: str) -> tuple[str, dict | None]:
+        queries = {
+            "assets": ("SELECT * FROM assets ORDER BY name", "Actius"),
+            "liabilities": ("SELECT * FROM liabilities ORDER BY name", "Passius"),
+            "brokerage": (
+                "SELECT a.name, a.currency, a.status, i.account_code, b.* "
+                "FROM brokerage_investment_accounts b JOIN investment_accounts i "
+                "ON b.investment_account_id = i.investment_account_id "
+                "JOIN assets a ON i.asset_id = a.asset_id ORDER BY a.name",
+                "Comptes de valors",
+            ),
+            "managed": (
+                "SELECT a.name, a.currency, a.status, i.account_code, m.* "
+                "FROM managed_investment_accounts m JOIN investment_accounts i "
+                "ON m.investment_account_id = i.investment_account_id "
+                "JOIN assets a ON i.asset_id = a.asset_id ORDER BY a.name",
+                "Carteres gestionades",
+            ),
+        }
+        query, title = queries[view]
+        return self.list_selection(query, title, "No hi ha registres per mostrar.")
 
     def list_selection(self, query: str, title: str, empty_message: str) -> tuple[str, dict | None]:
         try:
@@ -478,6 +501,10 @@ class FinancialAgent:
                 skill, read_attachment_skill, import_attachment_skill, query_skill, bank_accounts_skill,
                 add_category_skill, list_categories_skill, assign_journal_category_skill, assign_record_category_skill,
                 auto_categorize_skill, distribution_skill,
+                AgentSkill(id="financial_entry", name="Enter financial records",
+                           description="Collects and confirms a financial record draft.", tags=["finance"]),
+                AgentSkill(id="query_patrimony", name="Query patrimony",
+                           description="Lists assets, liabilities, and investment accounts.", tags=["finance"]),
             ],
         )
         return A2AStarletteApplication(
@@ -503,6 +530,25 @@ class FinancialAgentExecutor(AgentExecutor):
                 if not isinstance(part.root, DataPart):
                     continue
                 skill = part.root.data.get("skill")
+                if skill == "financial_entry":
+                    kind = part.root.data.get("kind")
+                    draft = part.root.data.get("draft")
+                    if not isinstance(kind, str) or kind not in FINANCIAL_ENTRY_FIELDS or (
+                        draft is not None and not isinstance(draft, dict)
+                    ):
+                        await self.enqueue_result(event_queue, "Indica un tipus de registre financer vàlid.")
+                        return
+                    result, update = await asyncio.to_thread(entry_turn, kind, context.get_user_input(), draft)
+                    await self.enqueue_result(event_queue, result, update)
+                    return
+                if skill == "query_patrimony":
+                    view = part.root.data.get("view")
+                    if view not in ("assets", "liabilities", "brokerage", "managed"):
+                        await self.enqueue_result(event_queue, "Indica una consulta de patrimoni vàlida.")
+                        return
+                    result, table = await asyncio.to_thread(self.agent.query_patrimony, view)
+                    await self.enqueue_result(event_queue, result, table)
+                    return
                 if skill == LIST_CATEGORIES:
                     result, table = await asyncio.to_thread(self.agent.list_categories)
                     await self.enqueue_result(event_queue, result, table)

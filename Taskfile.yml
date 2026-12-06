@@ -65,3 +65,26 @@ tasks:
     desc: Delete all rows from the bank_accounts Delta table
     cmds:
       - .venv/bin/python agents/financial-agent/bank_accounts_admin.py clean
+
+  patrimony:setup:
+    desc: Install the patrimony maintenance dependencies
+    deps: [category-rules:setup]
+
+  patrimony:validate:
+    desc: Validate the five patrimony JSON files and their relations (optional CONFIG_DIR=path)
+    env:
+      PATRIMONY_CONFIG_DIR: '{{.CONFIG_DIR | default ""}}'
+    cmds:
+      - .venv/bin/python agents/financial-agent/patrimony_admin.py validate
+
+  patrimony:import:
+    desc: Import the five patrimony JSON files into Delta (optional CONFIG_DIR=path)
+    env:
+      PATRIMONY_CONFIG_DIR: '{{.CONFIG_DIR | default ""}}'
+    cmds:
+      - .venv/bin/python agents/financial-agent/patrimony_admin.py import
+
+  patrimony:clean:
+    desc: Delete all rows from the five patrimony Delta tables
+    cmds:
+      - .venv/bin/python agents/financial-agent/patrimony_admin.py clean
