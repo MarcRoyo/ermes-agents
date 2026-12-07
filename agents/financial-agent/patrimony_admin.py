@@ -9,12 +9,14 @@ from pathlib import Path
 from uuid import UUID
 
 import pyarrow as pa
+import pyarrow.parquet as pq
 from deltalake import DeltaTable, write_deltalake
 from deltalake.exceptions import DeltaError
+from deltalake.transaction import AddAction
 from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import SchemaError, ValidationError
 
-from financial_ids import uuid7
+from financial_ids import asset_alias, uuid7
 
 
 MONEY = pa.decimal128(20, 2)
@@ -23,7 +25,7 @@ TIMESTAMP = pa.timestamp("us", tz="UTC")
 TEXT = pa.string()
 TABLE_FIELDS = {
     "assets": ("asset_id", [
-        ("name", TEXT), ("asset_type", TEXT), ("institution_id", TEXT),
+        ("alias", TEXT), ("description", TEXT), ("asset_type", TEXT), ("institution_id", TEXT),
         ("currency", TEXT), ("external_code", TEXT), ("status", TEXT),
     ]),
     "liabilities": ("liability_id", [
@@ -47,7 +49,7 @@ TABLE_FIELDS = {
     ]),
 }
 REQUIRED = {
-    "assets": {"name", "asset_type", "status"},
+    "assets": {"alias", "description", "asset_type", "status"},
     "liabilities": {"name", "liability_type", "status"},
     "investment_accounts": {"asset_id", "investment_account_type"},
     "managed_investment_accounts": {"investment_account_id"},
@@ -129,7 +131,10 @@ def plan_import(document: dict, existing: dict) -> dict:
     planned = {}
     for name, (key, fields) in TABLE_FIELDS.items():
         rows = existing[name]
-        identities = [UNIQUE[name]] if name in UNIQUE else [field for field, _ in fields]
+        if name == "assets":
+            identities = [key]
+        else:
+            identities = [UNIQUE[name]] if name in UNIQUE else [field for field, _ in fields]
         index = {tuple(row[field] for field in identities): row for row in rows.values()}
         new_rows = []
         for item in document.get(name, []):
@@ -151,10 +156,15 @@ def plan_import(document: dict, existing: dict) -> dict:
                 row["currency"] = row["currency"].upper()
             if row.get("institution_id"):
                 row["institution_id"] = str(UUID(row["institution_id"]))
+            if name == "assets":
+                asset_id = UUID(item[key])
+                if asset_id.version != 7:
+                    raise ValueError("assets.asset_id must be a UUIDv7.")
+                row[key] = str(asset_id)
             identity = tuple(row[field] for field in identities)
             previous = index.get(identity)
             if previous is None:
-                row.update({key: uuid7(created_at), "created_at": created_at, "updated_at": created_at})
+                row.update({key: row.get(key) or uuid7(created_at), "created_at": created_at, "updated_at": created_at})
                 rows[row[key]] = row
                 index[identity] = row
                 new_rows.append(row)
@@ -245,9 +255,43 @@ def write_operation(root: Path, pending: Path, operation: dict) -> None:
     finish_operation(root, pending)
 
 
+def migrate_assets(root: Path, config: Path) -> int:
+    table = open_table(root, "assets")
+    if table is None:
+        return 0
+    source = table.to_pyarrow_table()
+    if "name" not in source.column_names:
+        return 0
+    schema = json.loads((config / "assets/assets.schema.json").read_text(encoding="utf-8"))
+    rows = source.to_pylist()
+    for row in rows:
+        name = row.pop("name")
+        description = re.sub(r"[^A-Za-zÀ-ÖØ-öø-ÿ0-9 ]", " ", name).strip()[:150].rstrip()
+        row["description"] = description or "Actiu"
+        row["alias"] = asset_alias(name)
+    properties = TABLE_FIELDS["assets"][1]
+    document = {"schema_version": 1, "assets": [
+        {key: value for key, value in row.items()
+         if value is not None and (key == "asset_id" or key in dict(properties))}
+        for row in rows
+    ]}
+    Draft202012Validator(schema, format_checker=FORMAT_CHECKER).validate(document)
+    if table.metadata().partition_columns:
+        raise ValueError("The assets migration requires an unpartitioned Delta table.")
+    migrated = pa.Table.from_pylist(rows, schema=SCHEMAS["assets"])
+    # The standard writer checks the old non-nullable name column, even on schema overwrite.
+    path = root / "assets" / f"part-{uuid7(datetime.now(timezone.utc))}.snappy.parquet"
+    pq.write_table(migrated, path)
+    stat = path.stat()
+    action = AddAction(path.name, stat.st_size, {}, stat.st_mtime_ns // 1_000_000,
+                       True, json.dumps({"numRecords": len(rows)}))
+    table.create_write_transaction([action], mode="overwrite", schema=migrated.schema)
+    return len(rows)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Maintain patrimony Delta tables")
-    parser.add_argument("operation", choices=("validate", "import", "clean"))
+    parser.add_argument("operation", choices=("validate", "import", "clean", "migrate-assets"))
     args = parser.parse_args()
     default_root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ermes"
     data_root = Path(os.environ.get("ERMES_DATA_ROOT") or default_root).expanduser()
@@ -255,7 +299,7 @@ def main() -> None:
     config = Path(os.environ.get("PATRIMONY_CONFIG_DIR") or data_root / "config-agent").expanduser()
     pending = root / ".patrimony-pending.json"
     try:
-        document = load_documents(config) if args.operation != "clean" else None
+        document = load_documents(config) if args.operation in {"validate", "import"} else None
         root.mkdir(parents=True, exist_ok=True)
         with (root / ".patrimony.lock").open("a") as lock:
             flock(lock, LOCK_EX)
@@ -264,6 +308,11 @@ def main() -> None:
                     raise ValueError("A patrimony operation is pending. Run an import to finish it.")
                 plan_import(document, read_rows(root))
                 print("Validated patrimony JSON and its relations.")
+                return
+            if args.operation == "migrate-assets":
+                if pending.exists():
+                    raise ValueError("Finish the pending patrimony operation before migrating assets.")
+                print(f"Migrated {migrate_assets(root, config)} assets.")
                 return
             if pending.exists():
                 finish_operation(root, pending)
@@ -275,7 +324,7 @@ def main() -> None:
                 write_operation(root, pending, {"action": "import", "rows": rows})
                 for name, inserted in rows.items():
                     print(f"{name}: imported {len(inserted)} new rows.")
-    except (OSError, ValueError, ArithmeticError, SchemaError, DeltaError) as exc:
+    except (OSError, ValueError, ArithmeticError, SchemaError, ValidationError, DeltaError) as exc:
         parser.exit(1, f"{exc}\n")
 
 

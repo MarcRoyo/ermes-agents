@@ -140,21 +140,25 @@ class FinancialAgent:
         )
 
     def query_patrimony(self, view: str) -> tuple[str, dict | None]:
+        asset_columns = (
+            "a.asset_id, a.alias, a.description, a.asset_type, a.status, "
+            "a.institution_id, a.currency, a.external_code"
+        )
         queries = {
-            "assets": ("SELECT * FROM assets ORDER BY name", "Actius"),
+            "assets": ("SELECT * FROM assets ORDER BY alias", "Actius"),
             "liabilities": ("SELECT * FROM liabilities ORDER BY name", "Passius"),
             "brokerage": (
-                "SELECT a.name, a.currency, a.status, i.account_code, b.* "
+                f"SELECT {asset_columns}, i.account_code, b.* "
                 "FROM brokerage_investment_accounts b JOIN investment_accounts i "
                 "ON b.investment_account_id = i.investment_account_id "
-                "JOIN assets a ON i.asset_id = a.asset_id ORDER BY a.name",
+                "JOIN assets a ON i.asset_id = a.asset_id ORDER BY a.alias",
                 "Comptes de valors",
             ),
             "managed": (
-                "SELECT a.name, a.currency, a.status, i.account_code, m.* "
+                f"SELECT {asset_columns}, i.account_code, m.* "
                 "FROM managed_investment_accounts m JOIN investment_accounts i "
                 "ON m.investment_account_id = i.investment_account_id "
-                "JOIN assets a ON i.asset_id = a.asset_id ORDER BY a.name",
+                "JOIN assets a ON i.asset_id = a.asset_id ORDER BY a.alias",
                 "Carteres gestionades",
             ),
         }
