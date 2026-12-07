@@ -15,7 +15,7 @@ from a2a.server.apps import A2AStarletteApplication
 from a2a.server.events import EventQueue
 from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.tasks import InMemoryTaskStore
-from a2a.types import AgentCapabilities, AgentCard, AgentSkill, DataPart, Part
+from a2a.types import AgentCapabilities, AgentCard, DataPart, Part
 from a2a.utils import new_agent_text_message
 from deltalake.exceptions import DeltaError
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
@@ -33,23 +33,31 @@ from data_selection_client import (
     auto_categorize_journal_entries,
     select_data,
 )
-from financial_entry import FIELDS as FINANCIAL_ENTRY_FIELDS, entry_turn
+from agent_skills import (
+    AGENT_SKILLS,
+    ACCOUNTING_COMMANDS,
+    ACCOUNTING_TITLE,
+    ADD_CATEGORY,
+    ASSIGN_JOURNAL_CATEGORY,
+    ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID,
+    AUTO_CATEGORIZE_JOURNAL_ENTRIES,
+    CATEGORY_LIST_COMMANDS,
+    FINANCIAL_ENTRY,
+    IMPORT_ATTACHED_FILE,
+    JOURNAL_CATEGORY_DISTRIBUTION,
+    LIST_ACCOUNTING_ENTRIES,
+    LIST_CATEGORIES,
+    QUERY_BANK_ACCOUNTS,
+    QUERY_JOURNAL_ENTRIES,
+    QUERY_PATRIMONY,
+    READ_ATTACHED_FILE,
+)
+from financial_entry import entry_turn, ENTRY_KINDS
 from journal_entries import InvalidMovement, import_statements, new_import, parse_statement
 from journal_query import category_distribution_sql, category_totals_sql, generate_sql
 from xls_markdown import MarkdownLimitExceeded, markdown_cell, table_row, xls_to_markdown
 
 PORT = 9997
-ADD_CATEGORY = "add_category"
-AUTO_CATEGORIZE_JOURNAL_ENTRIES = "auto_categorize_journal_entries"
-ASSIGN_JOURNAL_CATEGORY = "assign_journal_category"
-ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID = "assign_journal_category_by_record_id"
-LIST_CATEGORIES = "list_categories"
-CATEGORY_LIST_COMMANDS = {LIST_CATEGORIES, "list categories"}
-QUERY_JOURNAL_ENTRIES = "query_journal_entries"
-QUERY_BANK_ACCOUNTS = "query_bank_accounts"
-JOURNAL_CATEGORY_DISTRIBUTION = "journal_category_distribution"
-READ_ATTACHED_FILE = "read_attached_file"
-IMPORT_ATTACHED_FILE = "import_attached_file"
 MAX_MARKDOWN_BYTES = 256 * 1024
 MAX_XLS_BYTES = 25 * 1024 * 1024
 WORKBOOK_ERRORS = (
@@ -85,9 +93,6 @@ class ReadAttachmentRequest(BaseModel):
     session_id: str = Field(min_length=1, max_length=256)
     attachments: list[AttachmentReference] = Field(min_length=1, max_length=10)
 
-LIST_ACCOUNTING_ENTRIES = "list_accounting_entries"
-ACCOUNTING_COMMANDS = {LIST_ACCOUNTING_ENTRIES, "list accounting entries"}
-ACCOUNTING_TITLE = "Journal entries"
 
 
 def render_table(selection: DataSelection, title: str | None = None) -> tuple[str, dict]:
@@ -405,94 +410,6 @@ class FinancialAgent:
         return rows, None
 
     def build_a2a_server(self) -> A2AStarletteApplication:
-        skill = AgentSkill(
-            id=LIST_ACCOUNTING_ENTRIES,
-            name="List accounting entries",
-            description="Lists imported journal entries from the Delta table.",
-            tags=["accounting", "finance"],
-            examples=[LIST_ACCOUNTING_ENTRIES, "list accounting entries"],
-        )
-        read_attachment_skill = AgentSkill(
-            id=READ_ATTACHED_FILE,
-            name="Read attached file",
-            description="Returns uploaded UTF-8 text and legacy Excel .xls workbooks as Markdown.",
-            tags=["attachments", "files"],
-            examples=["Read the attached file"],
-        )
-        import_attachment_skill = AgentSkill(
-            id=IMPORT_ATTACHED_FILE,
-            name="Import attached file",
-            description="Imports Excel bank movements into the journal_entries Delta table.",
-            tags=["attachments", "accounting", "import"],
-            examples=["Import attached file", "Importa el fitxer adjunt"],
-        )
-        query_skill = AgentSkill(
-            id=QUERY_JOURNAL_ENTRIES,
-            name="Query journal entries",
-            description="Filters or summarizes imported journal entries using a read-only SQL query.",
-            tags=["accounting", "finance", "sql"],
-            examples=["Llista els assentaments comptables de novembre"],
-        )
-        bank_accounts_skill = AgentSkill(
-            id=QUERY_BANK_ACCOUNTS,
-            name="Query bank accounts",
-            description=(
-                "Lists the registered bank accounts. The optional filters object supports exact matches "
-                "on record_id, iban, account_holder, bank_name, bic, currency, account_type, alias, and is_active."
-            ),
-            tags=["banking", "finance"],
-            examples=["Digues quins comptes bancaris tinc", "Mostra els comptes actius en EUR"],
-        )
-        add_category_skill = AgentSkill(
-            id=ADD_CATEGORY,
-            name="Add category",
-            description=(
-                "Creates a journal category. Send a data part with skill, name, and type "
-                "(INCOME or EXPENSE). Optional fields are parent_id, description, is_active, and sort_order."
-            ),
-            tags=["accounting", "finance", "categories"],
-            examples=["Add an expense category named Groceries", "Afegeix una categoria de despeses"],
-        )
-        distribution_skill = AgentSkill(
-            id=JOURNAL_CATEGORY_DISTRIBUTION,
-            name="Journal entries by category",
-            description=(
-                "Shows journal entry counts and total amounts by category and currency. "
-                "Optionally filters by operation date; defaults to all dates."
-            ),
-            tags=["accounting", "finance", "categories"],
-            examples=[
-                "Digues quina distribució d'assentaments comptables tinc per categoria aquest novembre",
-                "Quina distribució d'assentaments comptables per categoria he tingut del 16 al 23 de novembre?",
-            ],
-        )
-        assign_journal_category_skill = AgentSkill(
-            id=ASSIGN_JOURNAL_CATEGORY,
-            name="Assign a category to selected journal entries",
-            description="Assigns an existing category by name or ID to the journal rows in a saved selection.",
-            tags=["accounting", "finance", "categories"],
-            examples=["Assign category Groceries to the previous selection"],
-        )
-        assign_record_category_skill = AgentSkill(
-            id=ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID,
-            name="Assign a category to a journal entry by record ID",
-            description="Resolves an existing category by name or ID and assigns it to a single journal entry.",
-            tags=["accounting", "finance", "categories"],
-        )
-        auto_categorize_skill = AgentSkill(
-            id=AUTO_CATEGORIZE_JOURNAL_ENTRIES,
-            name="Automatically categorize selected journal entries",
-            description="Applies published deterministic category rules to a saved journal selection.",
-            tags=["accounting", "finance", "categories"],
-            examples=["Categoritza automàticament els assentaments comptables de l’última selecció"],
-        )
-        list_categories_skill = AgentSkill(
-            id=LIST_CATEGORIES,
-            name="List categories",
-            description="Lists active and inactive journal categories in display order.",
-            tags=["accounting", "finance", "categories"],
-            examples=["List categories", "Llista les categories"],
-        )
         card = AgentCard(
             name="Financial Agent",
             description="Reads accounting entries, manages categories, and imports bank statement attachments.",
@@ -501,15 +418,7 @@ class FinancialAgent:
             default_input_modes=["text", "application/json"],
             default_output_modes=["text"],
             capabilities=AgentCapabilities(streaming=False),
-            skills=[
-                skill, read_attachment_skill, import_attachment_skill, query_skill, bank_accounts_skill,
-                add_category_skill, list_categories_skill, assign_journal_category_skill, assign_record_category_skill,
-                auto_categorize_skill, distribution_skill,
-                AgentSkill(id="financial_entry", name="Enter financial records",
-                           description="Collects and confirms a financial record draft.", tags=["finance"]),
-                AgentSkill(id="query_patrimony", name="Query patrimony",
-                           description="Lists assets, liabilities, and investment accounts.", tags=["finance"]),
-            ],
+            skills=AGENT_SKILLS,
         )
         return A2AStarletteApplication(
             agent_card=card,
@@ -534,10 +443,10 @@ class FinancialAgentExecutor(AgentExecutor):
                 if not isinstance(part.root, DataPart):
                     continue
                 skill = part.root.data.get("skill")
-                if skill == "financial_entry":
-                    kind = part.root.data.get("kind")
+                if skill == FINANCIAL_ENTRY:
+                    kind = part.root.data.get("kind", "unclassified")
                     draft = part.root.data.get("draft")
-                    if not isinstance(kind, str) or kind not in FINANCIAL_ENTRY_FIELDS or (
+                    if not isinstance(kind, str) or kind not in ENTRY_KINDS or (
                         draft is not None and not isinstance(draft, dict)
                     ):
                         await self.enqueue_result(event_queue, "Indica un tipus de registre financer vàlid.")
@@ -545,7 +454,7 @@ class FinancialAgentExecutor(AgentExecutor):
                     result, update = await asyncio.to_thread(entry_turn, kind, context.get_user_input(), draft)
                     await self.enqueue_result(event_queue, result, update)
                     return
-                if skill == "query_patrimony":
+                if skill == QUERY_PATRIMONY:
                     view = part.root.data.get("view")
                     if view not in ("assets", "liabilities", "brokerage", "managed"):
                         await self.enqueue_result(event_queue, "Indica una consulta de patrimoni vàlida.")
