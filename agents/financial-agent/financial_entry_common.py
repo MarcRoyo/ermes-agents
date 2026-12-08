@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timezone
 from unicodedata import normalize
 
-from data_selection_client import DataSelectionError, check_financial_record, create_financial_record
+from data_selection_client import DataSelectionError, call_financial_data_tool, check_financial_record, create_financial_record
 from journal_query import complete_question
 from financial_ids import asset_alias, uuid7
 
@@ -56,6 +56,7 @@ def decode_extraction(raw: str) -> dict:
 
 def complete_entry(
     kind: str, text: str, draft: dict | None, allowed: str, required: tuple[str, ...],
+    *, extract=None,
 ) -> tuple[str, dict]:
     fields = dict(draft or {})
     if kind != "liability" and "name" in fields:
@@ -63,17 +64,21 @@ def complete_entry(
     draft_fields = allowed.split()
     if kind != "liability":
         draft_fields.append("asset_id")
+    if kind == "bank":
+        draft_fields.append("record_id")
     fields = {key: value for key, value in fields.items() if key in draft_fields}
     command = command_text(text)
     if command in CANCEL_COMMANDS:
         return "He descartat l’esborrany.", {"format": "financial_draft", "draft": None}
     if kind != "liability" and not fields.get("asset_id"):
         fields["asset_id"] = uuid7(datetime.now(timezone.utc))
+    if kind == "bank" and not fields.get("record_id"):
+        fields["record_id"] = uuid7(datetime.now(timezone.utc))
     missing = [field for field in required if not fields.get(field)]
     confirming = command in CONFIRM_COMMANDS
     if not confirming:
         try:
-            extracted = extract_fields(kind, text, fields, allowed.split(), required)
+            extracted = (extract or extract_fields)(kind, text, fields, allowed.split(), required)
         except (OSError, ValueError, KeyError, TypeError):
             return "No he pogut interpretar les dades. Torna a indicar els camps que vols afegir.", {
                 "format": "financial_draft", "draft": fields,
@@ -89,7 +94,7 @@ def complete_entry(
         fields.setdefault("alias", asset_alias(str(fields["description"])))
     if kind in {"asset", "liability", "managed", "brokerage"}:
         fields.setdefault("status", "active")
-    summary = "\n".join(f"- {FIELD_HELP[key][0]}: {value}" for key, value in fields.items() if key != "asset_id")
+    summary = "\n".join(f"- {FIELD_HELP[key][0]}: {value}" for key, value in fields.items() if key not in {"asset_id", "record_id"})
     if missing:
         prompt = "Falta indicar: " + ", ".join(FIELD_HELP[field][0] for field in missing) + ".\n\n" + FIELD_HELP[missing[0]][1]
     else:
@@ -111,3 +116,98 @@ def complete_entry(
     if summary:
         text += f"\n\n{summary}"
     return f"{text}\n\n{prompt}", {"format": "financial_draft", "draft": fields}
+
+
+def update_entry(
+    text, draft, extract, *, id_field, identifiers_fields, lookup_tool, check_tool, save_tool, target_prompt,
+) -> tuple[str, dict | None]:
+    draft = dict(draft)
+    command = command_text(text)
+    records = draft.get("records", [])
+    changes = dict(draft.get("changes", {}))
+    if command in CONFIRM_COMMANDS:
+        if not draft.get("ready") or not records or not changes:
+            return "Primer cal identificar el registre i revisar els canvis.", draft
+        try:
+            result = call_financial_data_tool(save_tool, {
+                "versions": {record[id_field]: record["version"] for record in records},
+                "changes": changes,
+            })
+        except DataSelectionError as exc:
+            return f"No s’han desat els canvis. {exc}", draft
+        if result.get("saved") is not True:
+            return "El servei de dades no ha confirmat els canvis.", draft
+        return f"He desat els canvis a {len(records)} registre(s).", None
+
+    draft["ready"] = False
+    try:
+        targets, extracted = extract(text, selected=bool(records))
+    except (OSError, ValueError, KeyError, TypeError):
+        return "No he pogut interpretar els canvis. Indica el camp i el valor nou.", draft
+
+    if records and targets:
+        identifiers = [
+            {str(value).casefold() for value in (record[id_field], *(record["fields"].get(key)
+             for key in identifiers_fields)) if value is not None}
+            for record in records
+        ]
+        requested = {target.strip().casefold() for target in targets}
+        if requested - set.union(*identifiers) or not all(requested & values for values in identifiers):
+            return "La selecció ha canviat. Digues «cancel·la» per iniciar una altra edició.", draft
+
+    changes.update(extracted)
+    draft["changes"] = changes
+    try:
+        if not records:
+            previous_targets = draft.get("targets", [])
+            unresolved = draft.get("unresolved_target")
+            if unresolved and len(targets) == 1:
+                targets = [targets[0] if target == unresolved else target for target in previous_targets]
+            if not targets:
+                return target_prompt, draft
+            draft["targets"] = targets
+            result = call_financial_data_tool(lookup_tool, {"targets": targets})
+            records = result.get("records", [])
+            if not records:
+                draft["unresolved_target"] = result.get("target")
+                candidates = result.get("candidates", [])
+                target = result.get("target", "el registre")
+                if candidates:
+                    options = "\n".join(f"- {row['alias']} · {row[id_field]}" for row in candidates)
+                    return f"«{target}» té més d’una coincidència. Indica el seu {id_field}.\n\n{options}", draft
+                return f"No he trobat «{target}». {target_prompt}", draft
+            draft.pop("targets", None)
+            draft.pop("unresolved_target", None)
+            draft["records"] = records
+
+        if not changes:
+            return "Quin camp vols modificar i quin valor hi vols posar?", draft
+        validation = call_financial_data_tool(check_tool, {
+            "versions": {record[id_field]: record["version"] for record in records},
+            "changes": changes,
+        })
+    except DataSelectionError as exc:
+        message = str(exc)
+        help_text = next((detail for field, (_, detail) in FIELD_HELP.items()
+                          if f".{field} (" in message), None)
+        if help_text:
+            message += f"\n\n{help_text}"
+        return f"Revisa l’esborrany. {message}", draft
+    if validation.get("valid") is not True:
+        return "El servei de dades no ha validat els canvis.", draft
+    if not validation.get("changed"):
+        return "Els camps indicats ja tenen aquests valors. Indica un altre canvi o digues «cancel·la».", draft
+
+    draft["ready"] = True
+    targets_text = "\n".join(
+        f"- {record['fields'].get('alias') or record['fields'].get('account_holder') or record[id_field]} · {record[id_field]}" for record in records
+    )
+    fields_text = "\n".join(
+        f"- {FIELD_HELP[field][0]}: {value if value is not None else '(buit)'}"
+        for field, value in changes.items()
+    )
+    return (
+        f"Canvis proposats per a:\n{targets_text}\n\n{fields_text}\n\n"
+        "Digues «confirma» per desar-los o indica una correcció.",
+        draft,
+    )

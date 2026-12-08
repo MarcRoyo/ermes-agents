@@ -219,7 +219,7 @@ def read_rows(root: Path) -> dict:
     return rows
 
 
-def finish_operation(root: Path, pending: Path) -> None:
+def finish_operation(root: Path, pending: Path, *, bank_locked: bool = False) -> None:
     operation = json.loads(pending.read_text(encoding="utf-8"))
     if operation["action"] == "clean":
         for name in reversed(TABLE_FIELDS):
@@ -227,6 +227,10 @@ def finish_operation(root: Path, pending: Path) -> None:
             if table is not None and table.to_pyarrow_dataset().count_rows():
                 table.delete()
     elif operation["action"] == "update":
+        if bank_update := operation.get("bank_update"):
+            from bank_accounts_admin import apply_bank_update
+
+            apply_bank_update(root, bank_update, locked=bank_locked)
         for name, changes in operation["rows"].items():
             key, _ = TABLE_FIELDS[name]
             schema = SCHEMAS[name]
@@ -257,14 +261,14 @@ def finish_operation(root: Path, pending: Path) -> None:
     pending.unlink()
 
 
-def write_operation(root: Path, pending: Path, operation: dict) -> None:
+def write_operation(root: Path, pending: Path, operation: dict, *, bank_locked: bool = False) -> None:
     temporary = pending.with_suffix(".tmp")
     with temporary.open("w", encoding="utf-8") as file:
         json.dump(operation, file, default=str)
         file.flush()
         os.fsync(file.fileno())
     temporary.replace(pending)
-    finish_operation(root, pending)
+    finish_operation(root, pending, bank_locked=bank_locked)
 
 
 def migrate_assets(root: Path, config: Path) -> int:

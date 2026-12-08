@@ -1,5 +1,6 @@
 import re
 
+from financial_entry_bank_accounts import bank_account_turn, bank_account_update_turn
 from financial_entry_common import CANCEL_COMMANDS, command_text, complete_entry
 from financial_entry_managed_investment_accounts import (
     managed_investment_account_turn, managed_investment_update_turn,
@@ -7,10 +8,6 @@ from financial_entry_managed_investment_accounts import (
 
 
 FIELDS = {
-    "bank": (
-        "iban account_holder description asset_alias bank_name bic currency account_type alias is_active",
-        ("iban", "account_holder"),
-    ),
     "brokerage": (
         "alias description status institution_id currency external_code account_code cash_account_asset_id "
         "brokerage_account_code settlement_account_asset_id current_market_value cash_balance "
@@ -25,11 +22,11 @@ FIELDS = {
 }
 
 
-ENTRY_KINDS = {*FIELDS, "managed", "unclassified"}
+ENTRY_KINDS = {*FIELDS, "bank", "managed", "unclassified"}
 KIND_PATTERNS = {
     "managed": r"carter(?:a gestionada|es gestionades)|(?:comptes?|conta|contes|compta|cuentas?) (?:de valors |d'inversio |de inversion )(?:gestionad[ao]s?|gestionats?)|managed (?:account|portfolio)",
     "brokerage": r"(?:compte|conta|compta|cuenta) de valor(?:s|es)|brokerage account",
-    "bank": r"(?:compte|conta|compta|cuenta) bancari[oa]?|bank account",
+    "bank": r"(?:comptes?|conta|contes|compta|cuentas?) (?:bancari(?:s|a|es|o|os)?|corrent(?:s)?)|bank accounts?",
     "liability": r"passiu|pasivo|liability",
     "asset": r"actiu|activo|asset",
 }
@@ -64,6 +61,8 @@ def entry_turn(kind: str, text: str, draft: dict | None) -> tuple[str, dict]:
 
     if kind == "managed":
         response, update = managed_investment_account_turn(text, draft)
+    elif kind == "bank":
+        response, update = bank_account_turn(text, draft)
     else:
         response, update = complete_entry(kind, text, draft, *FIELDS[kind])
     return response, {**update, "kind": kind}
@@ -79,13 +78,14 @@ def edit_turn(text: str, draft: dict | None) -> tuple[str, dict]:
             "Quin tipus de registre vols modificar? Per exemple, una cartera gestionada o un compte bancari.",
             {"format": "financial_edit_draft", "draft": draft},
         )
-    if kind != "managed":
+    if kind not in {"managed", "bank"}:
         return (
-            "L’edició des del xat està disponible per a carteres gestionades.",
+            "L’edició des del xat està disponible per a carteres gestionades i comptes bancaris.",
             {"format": "financial_edit_draft", "draft": None},
         )
     if original := draft.pop("original_request", None):
         text = f"{original}\n{text}"
     draft["kind"] = kind
-    response, update = managed_investment_update_turn(text, draft)
+    handler = bank_account_update_turn if kind == "bank" else managed_investment_update_turn
+    response, update = handler(text, draft)
     return response, {"format": "financial_edit_draft", "draft": update}
