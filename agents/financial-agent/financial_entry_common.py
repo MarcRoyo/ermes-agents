@@ -59,21 +59,22 @@ def complete_entry(
     *, extract=None,
 ) -> tuple[str, dict]:
     fields = dict(draft or {})
-    if kind != "liability" and "name" in fields:
+    if kind not in {"liability", "institution"} and "name" in fields:
         fields.setdefault("description", fields.pop("name"))
     draft_fields = allowed.split()
-    if kind != "liability":
+    if kind not in {"liability", "institution"}:
         draft_fields.append("asset_id")
-    if kind == "bank":
-        draft_fields.append("record_id")
+    identifier = {"bank": "record_id", "institution": "intitution_id"}.get(kind)
+    if identifier:
+        draft_fields.append(identifier)
     fields = {key: value for key, value in fields.items() if key in draft_fields}
     command = command_text(text)
     if command in CANCEL_COMMANDS:
         return "He descartat l’esborrany.", {"format": "financial_draft", "draft": None}
-    if kind != "liability" and not fields.get("asset_id"):
+    if kind not in {"liability", "institution"} and not fields.get("asset_id"):
         fields["asset_id"] = uuid7(datetime.now(timezone.utc))
-    if kind == "bank" and not fields.get("record_id"):
-        fields["record_id"] = uuid7(datetime.now(timezone.utc))
+    if identifier and not fields.get(identifier):
+        fields[identifier] = uuid7(datetime.now(timezone.utc))
     missing = [field for field in required if not fields.get(field)]
     confirming = command in CONFIRM_COMMANDS
     if not confirming:
@@ -94,7 +95,7 @@ def complete_entry(
         fields.setdefault("alias", asset_alias(str(fields["description"])))
     if kind in {"asset", "liability", "managed", "brokerage"}:
         fields.setdefault("status", "active")
-    summary = "\n".join(f"- {FIELD_HELP[key][0]}: {value}" for key, value in fields.items() if key not in {"asset_id", "record_id"})
+    summary = "\n".join(f"- {FIELD_HELP[key][0]}: {value}" for key, value in fields.items() if key not in {"asset_id", identifier})
     if missing:
         prompt = "Falta indicar: " + ", ".join(FIELD_HELP[field][0] for field in missing) + ".\n\n" + FIELD_HELP[missing[0]][1]
     else:
@@ -200,7 +201,7 @@ def update_entry(
 
     draft["ready"] = True
     targets_text = "\n".join(
-        f"- {record['fields'].get('alias') or record['fields'].get('account_holder') or record[id_field]} · {record[id_field]}" for record in records
+        f"- {record['fields'].get('alias') or record['fields'].get('short_name') or record['fields'].get('account_holder') or record[id_field]} · {record[id_field]}" for record in records
     )
     fields_text = "\n".join(
         f"- {FIELD_HELP[field][0]}: {value if value is not None else '(buit)'}"

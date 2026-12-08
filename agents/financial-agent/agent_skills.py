@@ -119,7 +119,7 @@ AGENT_SKILLS = [
     AgentSkill(
         id=EDIT_FINANCIAL_RECORD,
         name="Edit financial records",
-        description="Identifies an existing bank or managed investment account, validates edits, and saves after confirmation.",
+        description="Identifies an existing bank account, managed investment account, or institution, validates edits, and saves after confirmation.",
         tags=["finance"],
         examples=["Canvia la descripció de la cartera gestionada Indexa Capital", "Canvia el titular del compte bancari"],
     ),

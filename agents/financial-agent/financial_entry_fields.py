@@ -1,6 +1,7 @@
 """Etiquetes, instruccions i exemples dels camps d'entrada financera."""
 
 ENTRY_NAMES = {
+    "institution": "institució",
     "bank": "compte bancari",
     "brokerage": "compte de valors",
     "managed": "cartera gestionada",
@@ -10,6 +11,8 @@ ENTRY_NAMES = {
 
 # Cada camp té una etiqueta curta i una instrucció amb un exemple.
 FIELD_HELP = {
+    "short_name": ("nom curt", "Indica un nom de fins a 25 caràcters. Exemple: Entitat Exemple."),
+    "official_name": ("nom oficial", "Indica el nom oficial de fins a 125 caràcters. Exemple: Entitat Financera d’Exemple."),
     "iban": ("IBAN", "Indica l’IBAN complet del compte, per exemple ES9121000418450200051332."),
     "account_holder": ("titular", "Indica el nom complet del titular, per exemple Maria Serra."),
     "name": ("nom", "Indica un nom per al registre, per exemple Hipoteca habitatge."),
