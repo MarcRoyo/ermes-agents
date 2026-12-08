@@ -136,15 +136,19 @@ def create_financial_record(kind: str, fields: dict) -> None:
 
 
 def call_financial_record_tool(tool: str, kind: str, fields: dict, expected: str) -> None:
+    result = call_financial_data_tool(tool, {"kind": kind, "fields": fields})
+    if result.get(expected) is not True:
+        raise DataSelectionError("El servei de dades no ha confirmat l’operació.")
+
+
+def call_financial_data_tool(tool: str, arguments: dict) -> dict:
     url = os.getenv("MCP_SERVER_URL")
     if not url:
         raise DataSelectionError("El servei de dades no està disponible.")
     try:
-        result = asyncio.run(_call_data_tool(url, tool, {"kind": kind, "fields": fields}))
+        return asyncio.run(_call_data_tool(url, tool, arguments))
     except (
         OSError, HTTPError, McpError, ValueError,
         BrokenResourceError, ClosedResourceError, ExceptionGroup,
     ) as exc:
         raise DataSelectionError("No s’ha pogut connectar amb el servei de dades.") from exc
-    if result.get(expected) is not True:
-        raise DataSelectionError("El servei de dades no ha confirmat l’operació.")

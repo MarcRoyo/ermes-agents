@@ -42,6 +42,7 @@ from agent_skills import (
     ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID,
     AUTO_CATEGORIZE_JOURNAL_ENTRIES,
     CATEGORY_LIST_COMMANDS,
+    EDIT_FINANCIAL_RECORD,
     FINANCIAL_ENTRY,
     IMPORT_ATTACHED_FILE,
     JOURNAL_CATEGORY_DISTRIBUTION,
@@ -52,7 +53,7 @@ from agent_skills import (
     QUERY_PATRIMONY,
     READ_ATTACHED_FILE,
 )
-from financial_entry import entry_turn, ENTRY_KINDS
+from financial_entry import ENTRY_KINDS, edit_turn, entry_turn
 from journal_entries import InvalidMovement, import_statements, new_import, parse_statement
 from journal_query import category_distribution_sql, category_totals_sql, generate_sql
 from xls_markdown import MarkdownLimitExceeded, markdown_cell, table_row, xls_to_markdown
@@ -443,6 +444,14 @@ class FinancialAgentExecutor(AgentExecutor):
                 if not isinstance(part.root, DataPart):
                     continue
                 skill = part.root.data.get("skill")
+                if skill == EDIT_FINANCIAL_RECORD:
+                    draft = part.root.data.get("draft")
+                    if draft is not None and not isinstance(draft, dict):
+                        await self.enqueue_result(event_queue, "Indica un esborrany d’edició vàlid.")
+                        return
+                    result, update = await asyncio.to_thread(edit_turn, context.get_user_input(), draft)
+                    await self.enqueue_result(event_queue, result, update)
+                    return
                 if skill == FINANCIAL_ENTRY:
                     kind = part.root.data.get("kind", "unclassified")
                     draft = part.root.data.get("draft")

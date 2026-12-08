@@ -226,6 +226,18 @@ def finish_operation(root: Path, pending: Path) -> None:
             table = open_table(root, name)
             if table is not None and table.to_pyarrow_dataset().count_rows():
                 table.delete()
+    elif operation["action"] == "update":
+        for name, changes in operation["rows"].items():
+            key, _ = TABLE_FIELDS[name]
+            schema = SCHEMAS[name]
+            source = pa.Table.from_pylist([
+                {field.name: convert(row[field.name], field.type) for field in schema}
+                for row in changes
+            ], schema=schema)
+            table = DeltaTable(str(root / name))
+            (table.merge(source, f"target.{key} = source.{key}", source_alias="source", target_alias="target")
+             .when_matched_update_all(predicate="target.updated_at <> source.updated_at")
+             .execute())
     else:
         if bank_account := operation.get("bank_account"):
             from bank_accounts_admin import import_accounts

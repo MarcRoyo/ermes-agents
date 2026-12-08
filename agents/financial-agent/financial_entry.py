@@ -1,7 +1,9 @@
 import re
 
 from financial_entry_common import CANCEL_COMMANDS, command_text, complete_entry
-from financial_entry_new_managed_investment_account import managed_investment_account_turn
+from financial_entry_managed_investment_accounts import (
+    managed_investment_account_turn, managed_investment_update_turn,
+)
 
 
 FIELDS = {
@@ -25,12 +27,20 @@ FIELDS = {
 
 ENTRY_KINDS = {*FIELDS, "managed", "unclassified"}
 KIND_PATTERNS = {
-    "managed": r"cartera gestionada|(?:compte|conta|compta|cuenta) (?:de valors |d'inversio |de inversion )(?:gestionad[ao]s?|gestionats?)|managed (?:account|portfolio)",
+    "managed": r"carter(?:a gestionada|es gestionades)|(?:comptes?|conta|contes|compta|cuentas?) (?:de valors |d'inversio |de inversion )(?:gestionad[ao]s?|gestionats?)|managed (?:account|portfolio)",
     "brokerage": r"(?:compte|conta|compta|cuenta) de valor(?:s|es)|brokerage account",
     "bank": r"(?:compte|conta|compta|cuenta) bancari[oa]?|bank account",
     "liability": r"passiu|pasivo|liability",
     "asset": r"actiu|activo|asset",
 }
+
+def detect_kind(text: str) -> str | None:
+    normalized = command_text(text).replace("’", "'")
+    return next((
+        candidate for candidate, pattern in KIND_PATTERNS.items()
+        if re.search(rf"\b(?:{pattern})\b", normalized)
+    ), None)
+
 
 
 def entry_turn(kind: str, text: str, draft: dict | None) -> tuple[str, dict]:
@@ -39,10 +49,7 @@ def entry_turn(kind: str, text: str, draft: dict | None) -> tuple[str, dict]:
         return "He descartat l’esborrany.", {"format": "financial_draft", "draft": None}
 
     if kind == "unclassified":
-        identified = next((
-            candidate for candidate, pattern in KIND_PATTERNS.items()
-            if re.search(rf"\b(?:{pattern})\b", normalized)
-        ), None)
+        identified = detect_kind(text)
         original = (draft or {}).get("original_request", text)
         if identified is None:
             return (
@@ -60,3 +67,25 @@ def entry_turn(kind: str, text: str, draft: dict | None) -> tuple[str, dict]:
     else:
         response, update = complete_entry(kind, text, draft, *FIELDS[kind])
     return response, {**update, "kind": kind}
+
+def edit_turn(text: str, draft: dict | None) -> tuple[str, dict]:
+    draft = dict(draft or {})
+    if command_text(text) in CANCEL_COMMANDS:
+        return "He descartat els canvis.", {"format": "financial_edit_draft", "draft": None}
+    kind = draft.get("kind") or detect_kind(text)
+    if kind is None:
+        draft.setdefault("original_request", text)
+        return (
+            "Quin tipus de registre vols modificar? Per exemple, una cartera gestionada o un compte bancari.",
+            {"format": "financial_edit_draft", "draft": draft},
+        )
+    if kind != "managed":
+        return (
+            "L’edició des del xat està disponible per a carteres gestionades.",
+            {"format": "financial_edit_draft", "draft": None},
+        )
+    if original := draft.pop("original_request", None):
+        text = f"{original}\n{text}"
+    draft["kind"] = kind
+    response, update = managed_investment_update_turn(text, draft)
+    return response, {"format": "financial_edit_draft", "draft": update}

@@ -15,6 +15,7 @@ IMPORT_ATTACHED_FILE = "import_attached_file"
 LIST_ACCOUNTING_ENTRIES = "list_accounting_entries"
 ACCOUNTING_COMMANDS = {LIST_ACCOUNTING_ENTRIES, "list accounting entries"}
 ACCOUNTING_TITLE = "Journal entries"
+EDIT_FINANCIAL_RECORD = "edit_financial_record"
 FINANCIAL_ENTRY = "financial_entry"
 QUERY_PATRIMONY = "query_patrimony"
 
@@ -114,6 +115,13 @@ AGENT_SKILLS = [
         description="Identifies the record type, collects a draft, and saves it after confirmation.",
         tags=["finance"],
         examples=["Afegeix una cartera gestionada", "Vull donar d’alta un compte d’inversió"],
+    ),
+    AgentSkill(
+        id=EDIT_FINANCIAL_RECORD,
+        name="Edit financial records",
+        description="Identifies an existing managed investment account, validates edits, and saves after confirmation.",
+        tags=["finance"],
+        examples=["Canvia la descripció de la cartera gestionada Indexa Capital"],
     ),
     AgentSkill(
         id=QUERY_PATRIMONY,
