@@ -126,8 +126,8 @@ AGENT_SKILLS = [
     AgentSkill(
         id=QUERY_PATRIMONY,
         name="Query patrimony",
-        description="Lists assets, liabilities, and investment accounts.",
+        description="Lists assets, liabilities, investment accounts, and institutions.",
         tags=["finance"],
-        examples=["Llista les meves carteres gestionades"],
+        examples=["Llista les meves carteres gestionades", "Llista les meves institucions"],
     ),
 ]

@@ -152,6 +152,10 @@ class FinancialAgent:
         )
         queries = {
             "assets": ("SELECT * FROM assets ORDER BY alias", "Actius"),
+            "institutions": (
+                "SELECT intitution_id, short_name, official_name FROM intitutions ORDER BY short_name, intitution_id",
+                "Institucions",
+            ),
             "liabilities": ("SELECT * FROM liabilities ORDER BY name", "Passius"),
             "brokerage": (
                 f"SELECT {asset_columns}, i.account_code, b.* "
@@ -169,7 +173,7 @@ class FinancialAgent:
             ),
         }
         query, title = queries[view]
-        return self.list_selection(query, title, "No hi ha registres per mostrar.")
+        return self.list_selection(query, title, "No hi ha institucions registrades." if view == "institutions" else "No hi ha registres per mostrar.")
 
     def list_selection(self, query: str, title: str, empty_message: str) -> tuple[str, dict | None]:
         try:
@@ -465,7 +469,7 @@ class FinancialAgentExecutor(AgentExecutor):
                     return
                 if skill == QUERY_PATRIMONY:
                     view = part.root.data.get("view")
-                    if view not in ("assets", "liabilities", "brokerage", "managed"):
+                    if view not in ("assets", "liabilities", "brokerage", "managed", "institutions"):
                         await self.enqueue_result(event_queue, "Indica una consulta de patrimoni vàlida.")
                         return
                     result, table = await asyncio.to_thread(self.agent.query_patrimony, view)
