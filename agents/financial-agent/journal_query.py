@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from datetime import date, datetime
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
@@ -7,11 +8,49 @@ from zoneinfo import ZoneInfo
 from journal_entries import JOURNAL_SCHEMA
 
 
+CATALAN_MONTHS = (
+    "gener", "febrer", "març", "abril", "maig", "juny",
+    "juliol", "agost", "setembre", "octubre", "novembre", "desembre",
+)
+MONTHLY_JOURNAL_LIST = re.compile(
+    r"(?:digues|mostra(?:['’]m)?|llista) (?:tots )?els assentaments (?:comptables|contables) "
+    r"(?:de |del |que hagin passat durant (?:el )?|d['’])"
+    rf"({'|'.join(CATALAN_MONTHS)})(?: (?:de |del )?([0-9]{{4}}))?[.!?]?",
+    re.IGNORECASE,
+)
+
+
 def local_date() -> date:
     return datetime.now(ZoneInfo(os.getenv("ERMES_TIMEZONE", "Europe/Madrid"))).date()
 
 
+def monthly_journal_sql(question: str) -> str | None:
+    match = MONTHLY_JOURNAL_LIST.fullmatch(" ".join(question.split()))
+    if match is None:
+        return None
+    month_name, year_text = match.groups()
+    month = CATALAN_MONTHS.index(month_name.lower()) + 1
+    year = int(year_text) if year_text else local_date().year
+    if not 1 <= year <= 9999:
+        return None
+    start = date(year, month, 1)
+    if month == 12 and year == 9999:
+        return None
+    if month == 12:
+        end = date(year + 1, 1, 1)
+    else:
+        end = date(year, month + 1, 1)
+    return (
+        "SELECT * FROM journal_entries "
+        f"WHERE operation_date >= DATE '{start}' AND operation_date < DATE '{end}'"
+    )
+
+
 def generate_sql(question: str, base_url: str) -> str:
+    monthly_sql = monthly_journal_sql(question)
+    if monthly_sql is not None:
+        return monthly_sql
+
     today = local_date()
     schema = ", ".join(f"{field.name} {field.type}" for field in JOURNAL_SCHEMA)
     instructions = f"""Translate the user's accounting question to one DuckDB SELECT statement.
