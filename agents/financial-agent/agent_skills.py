@@ -54,7 +54,7 @@ AGENT_SKILLS = [
         name="Query bank accounts",
         description=(
             "Lists the registered bank accounts. The optional filters object supports exact matches "
-            "on record_id, asset_id, bank_alias, institution_id, iban, account_holder, institution_short_name, bic, currency, account_type, alias, and is_active."
+            "on bank_account_id, asset_id, institution_id, iban, account_holder, institution_short_name, bic, currency, account_type, alias, and is_active."
         ),
         tags=["banking", "finance"],
         examples=["Digues quins comptes bancaris tinc", "Mostra els comptes actius en EUR"],

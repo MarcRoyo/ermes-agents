@@ -317,17 +317,24 @@ def migrate_assets(root: Path, config: Path) -> int:
         for row in rows
     ]}
     Draft202012Validator(schema, format_checker=FORMAT_CHECKER).validate(document)
-    if table.metadata().partition_columns:
-        raise ValueError("The assets migration requires an unpartitioned Delta table.")
     migrated = pa.Table.from_pylist(rows, schema=SCHEMAS["assets"])
-    # The standard writer checks the old non-nullable name column, even on schema overwrite.
-    path = root / "assets" / f"part-{uuid7(datetime.now(timezone.utc))}.snappy.parquet"
+    replace_table_schema(root / "assets", table, migrated)
+    return len(rows)
+
+
+def replace_table_schema(directory: Path, table: DeltaTable, migrated: pa.Table) -> None:
+    # The standard writer checks old non-nullable columns even on schema overwrite.
+    if table.metadata().partition_columns:
+        raise ValueError("Schema migration requires an unpartitioned Delta table.")
+    for field in migrated.schema:
+        if not field.nullable and migrated[field.name].null_count:
+            raise ValueError(f"Missing values for {field.name}.")
+    path = directory / f"part-{uuid7(datetime.now(timezone.utc))}.snappy.parquet"
     pq.write_table(migrated, path)
     stat = path.stat()
     action = AddAction(path.name, stat.st_size, {}, stat.st_mtime_ns // 1_000_000,
-                       True, json.dumps({"numRecords": len(rows)}))
+                       True, json.dumps({"numRecords": migrated.num_rows}))
     table.create_write_transaction([action], mode="overwrite", schema=migrated.schema)
-    return len(rows)
 
 
 def main() -> None:

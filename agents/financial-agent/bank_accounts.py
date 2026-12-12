@@ -8,14 +8,13 @@ from deltalake.schema import Field, PrimitiveType
 
 
 ACCOUNT_SCHEMA = pa.schema([
-    pa.field("record_id", pa.string(), nullable=False),
+    pa.field("bank_account_id", pa.string(), nullable=False),
     pa.field("iban", pa.string(), nullable=False),
     pa.field("account_holder", pa.string(), nullable=False),
-    ("asset_id", pa.string()),
+    pa.field("asset_id", pa.string(), nullable=False),
     ("bic", pa.string()),
     ("currency", pa.string()),
     ("account_type", pa.string()),
-    ("alias", pa.string()),
     pa.field("is_active", pa.bool_(), nullable=False),
     ("last_journal_entry_balance", pa.decimal128(20, 2)),
 ])

@@ -30,7 +30,7 @@ or corrections from the new user message. A bare answer may be for the first mis
 required field, in order {required}. Do not invent IDs, amounts, names or values.
 For a brokerage or managed account, an explicitly named institution may be used in the
 description if no separate account name is supplied. Put the supplied account name in description.
-Only extract alias or asset_alias when the user explicitly supplies an alias.
+Only extract the asset alias when the user explicitly supplies an alias.
 When allowed, always extract an explicitly named institution as institution_name. Use institution_id only for a supplied UUID.
 Use numeric JSON values for amounts and boolean for is_active. Use decimal ratios for
 returns and volatility (5% = 0.05). Use ISO 8601 with timezone for valuation_at when supplied.
@@ -82,7 +82,7 @@ def complete_entry(
     draft_fields = allowed.split()
     if kind not in {"liability", "institution"}:
         draft_fields.append("asset_id")
-    identifier = {"bank": "record_id", "institution": "intitution_id"}.get(kind)
+    identifier = {"bank": "bank_account_id", "institution": "intitution_id"}.get(kind)
     if identifier:
         draft_fields.append(identifier)
     fields = {key: value for key, value in fields.items() if key in draft_fields}
