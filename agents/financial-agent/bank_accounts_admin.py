@@ -35,7 +35,7 @@ def bank_asset(bank: dict, fields: dict, asset_id: str) -> dict:
         "alias": fields.get("alias") or asset_alias(description),
         "description": description,
         "asset_type": "bank_account",
-        "status": fields.get("status", "active" if bank["is_active"] else "inactive"),
+        "status": fields.get("status", "active"),
         "external_code": fields.get("external_code", bank["iban"]),
     }
     if bank.get("currency") is not None:
@@ -68,7 +68,7 @@ def link_bank_assets(root: Path, config: Path) -> tuple[int, int]:
             source = table.to_pyarrow_table()
             accounts = source.to_pylist()
             legacy = "record_id" in source.column_names
-            unexpected = set(source.column_names) - set(ACCOUNT_SCHEMA.names) - {"record_id", "alias"}
+            unexpected = set(source.column_names) - set(ACCOUNT_SCHEMA.names) - {"record_id", "alias", "is_active"}
             if unexpected or legacy == ("bank_account_id" in source.column_names):
                 raise ValueError("Check the bank account schema before migrating.")
             if legacy:
@@ -95,7 +95,8 @@ def link_bank_assets(root: Path, config: Path) -> tuple[int, int]:
                 asset = matches[0] if matches else None
                 asset_id = asset["asset_id"] if asset else uuid7(datetime.now(timezone.utc))
                 if asset is None:
-                    new_assets.append(bank_asset(bank, {}, asset_id))
+                    status = "active" if bank.get("is_active", True) else "inactive"
+                    new_assets.append(bank_asset(bank, {"status": status}, asset_id))
                 linked.add(asset_id)
                 bank["asset_id"] = asset_id
                 linked_count += 1
@@ -137,7 +138,6 @@ def load_accounts(file_path: Path, schema_path: Path) -> list[dict]:
         for key in ("bic", "currency"):
             if key in row:
                 row[key] = row[key].upper()
-        row.setdefault("is_active", True)
         accounts.append(row)
     return accounts
 

@@ -15,7 +15,6 @@ ACCOUNT_SCHEMA = pa.schema([
     ("bic", pa.string()),
     ("currency", pa.string()),
     ("account_type", pa.string()),
-    pa.field("is_active", pa.bool_(), nullable=False),
     ("last_journal_entry_balance", pa.decimal128(20, 2)),
 ])
 

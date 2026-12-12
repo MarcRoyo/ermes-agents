@@ -6,7 +6,7 @@ from journal_query import complete_question
 
 
 BANK_FIELDS = (
-    "iban account_holder institution_name bic currency account_type is_active "
+    "iban account_holder institution_name bic currency account_type "
     "institution_id description alias status external_code"
 )
 REQUIRED_FIELDS = ("iban", "account_holder")
@@ -48,11 +48,6 @@ def extract_bank_update(text: str, *, selected: bool) -> tuple[list[str], dict]:
     if match := EDIT_BY_ID.fullmatch(text.strip().rstrip(".!?")):
         key = match["field"].lower()
         value = match["value"].strip(' «»"')
-        if key == "is_active":
-            status = value.casefold()
-            if status not in {"sí", "si", "no", "true", "false"}:
-                raise ValueError("Invalid account status")
-            value = status in {"sí", "si", "true"}
         return [match["target"]], {key: value}
 
     raw = complete_question(
@@ -64,7 +59,7 @@ Changes is an object containing only explicitly requested new values for: {BANK_
 Never confuse an existing IBAN with a replacement IBAN. Keep the account holder's name intact.
 Use alias only for the linked asset.
 Use institution_name for a supplied institution name and institution_id only for an explicitly supplied institution UUID.
-Use booleans for is_active and null only to clear a field explicitly. Never infer values.""",
+Use active or inactive for account status and null only to clear a field explicitly. Never infer values.""",
         max_tokens=450,
     ).strip()
     parsed = decode_extraction(raw)
@@ -80,7 +75,7 @@ Use booleans for is_active and null only to clear a field explicitly. Never infe
         raise ValueError("Invalid targets")
     if not isinstance(changes, dict) or any(
         field not in BANK_FIELDS.split() or value is not None
-        and (type(value) is not (bool if field == "is_active" else str))
+        and not isinstance(value, str)
         for field, value in changes.items()
     ):
         raise ValueError("Invalid changes")

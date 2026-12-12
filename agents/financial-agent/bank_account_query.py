@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, StrictBool, StringConstraints
+from pydantic import BaseModel, ConfigDict, StringConstraints
 
 
 FilterText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=250)]
@@ -20,18 +20,15 @@ class BankAccountFilters(BaseModel):
     currency: FilterText | None = None
     account_type: FilterText | None = None
     alias: FilterText | None = None
-    is_active: StrictBool | None = None
+    status: FilterText | None = None
 
     def to_sql(self) -> str:
         clauses = []
         for column, value in self.model_dump(mode="json", exclude_none=True).items():
-            if column == "is_active":
-                clauses.append("b.is_active = TRUE" if value else "b.is_active = FALSE")
-                continue
             if column == "iban":
                 value = "".join(value.split())
             literal = "'" + value.replace("'", "''") + "'"
-            if column in {"alias", "institution_id", "institution_short_name"}:
+            if column in {"alias", "status", "institution_id", "institution_short_name"}:
                 field = f"a.{column}"
             else:
                 field = f"b.{column}"
@@ -40,7 +37,7 @@ class BankAccountFilters(BaseModel):
         return (
             "SELECT b.asset_id, a.alias, a.description, a.asset_type, a.status, a.institution_short_name, "
             "b.bank_account_id, b.iban, b.account_holder, b.bic, b.currency, b.account_type, "
-            "b.is_active, b.last_journal_entry_balance, a.institution_id, "
+            "b.last_journal_entry_balance, a.institution_id, "
             "a.currency AS asset_currency, a.external_code, a.created_at, a.updated_at "
             "FROM bank_accounts b JOIN assets a ON b.asset_id = a.asset_id"
             + where + " ORDER BY a.institution_short_name, b.iban"

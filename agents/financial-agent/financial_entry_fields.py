@@ -22,7 +22,6 @@ FIELD_HELP = {
     "bic": ("BIC", "Indica el codi BIC del banc, per exemple BSABESBB."),
     "currency": ("divisa", "Indica el codi de tres lletres de la divisa, per exemple EUR."),
     "account_type": ("tipus de compte", "Indica el tipus de compte bancari, per exemple compte corrent."),
-    "is_active": ("compte actiu", "Indica si el compte continua actiu, per exemple sí."),
     "status": ("estat", "Indica l’estat del registre, per exemple active per a un actiu vigent."),
     "institution_id": ("ID de l’entitat", "Busca una institució existent o crea’n una. Indica el UUID de l’entitat registrada, per exemple 01900000-0000-7000-8000-000000000001."),
     "external_code": ("codi extern", "Indica la referència que fa servir l’entitat, per exemple CART-001."),

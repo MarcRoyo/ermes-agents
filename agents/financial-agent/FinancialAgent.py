@@ -38,6 +38,8 @@ from agent_skills import (
     ACCOUNTING_COMMANDS,
     ACCOUNTING_TITLE,
     ADD_CATEGORY,
+    CREATE_FINANCIAL_GOAL,
+    LIST_FINANCIAL_GOALS_WITH_STATUS,
     ASSIGN_JOURNAL_CATEGORY,
     ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID,
     AUTO_CATEGORIZE_JOURNAL_ENTRIES,
@@ -53,9 +55,11 @@ from agent_skills import (
     QUERY_PATRIMONY,
     READ_ATTACHED_FILE,
 )
+from financial_entry_goals import goal_turn
+from financial_goals import list_goals
 from financial_entry import ENTRY_KINDS, edit_turn, entry_turn
 from journal_entries import InvalidMovement, import_statements, new_import, parse_statement
-from journal_query import category_distribution_sql, category_totals_sql, generate_sql
+from journal_query import category_distribution_sql, category_totals_sql, generate_sql, local_date
 from xls_markdown import MarkdownLimitExceeded, markdown_cell, table_row, xls_to_markdown
 
 PORT = 9997
@@ -454,6 +458,20 @@ class FinancialAgentExecutor(AgentExecutor):
                         await self.enqueue_result(event_queue, "Indica un esborrany d’edició vàlid.")
                         return
                     result, update = await asyncio.to_thread(edit_turn, context.get_user_input(), draft)
+                    await self.enqueue_result(event_queue, result, update)
+                    return
+                if skill in (CREATE_FINANCIAL_GOAL, LIST_FINANCIAL_GOALS_WITH_STATUS):
+                    try:
+                        root = Path(os.environ["ERMES_FINANCIAL_DATA_ROOT"])
+                        if skill == CREATE_FINANCIAL_GOAL:
+                            draft = part.root.data.get("draft")
+                            if draft is not None and not isinstance(draft, dict):
+                                raise ValueError("Invalid goal draft")
+                            result, update = await asyncio.to_thread(goal_turn, root, context.get_user_input(), draft)
+                        else:
+                            result, update = await asyncio.to_thread(list_goals, root, local_date())
+                    except (DeltaError, OSError, KeyError, TypeError, ValueError):
+                        result, update = "No he pogut processar els objectius financers.", None
                     await self.enqueue_result(event_queue, result, update)
                     return
                 if skill == FINANCIAL_ENTRY:

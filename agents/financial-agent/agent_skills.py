@@ -1,6 +1,8 @@
 from a2a.types import AgentSkill
 
 
+CREATE_FINANCIAL_GOAL = "create_financial_goal"
+LIST_FINANCIAL_GOALS_WITH_STATUS = "list_financial_goals_with_status"
 ADD_CATEGORY = "add_category"
 AUTO_CATEGORIZE_JOURNAL_ENTRIES = "auto_categorize_journal_entries"
 ASSIGN_JOURNAL_CATEGORY = "assign_journal_category"
@@ -21,6 +23,16 @@ QUERY_PATRIMONY = "query_patrimony"
 
 
 AGENT_SKILLS = [
+    AgentSkill(
+        id=CREATE_FINANCIAL_GOAL, name="Create financial goal",
+        description="Draft a financial target and save it after explicit confirmation.",
+        tags=["finance", "goals"], examples=["Crea un objectiu financer de 10000 EUR en efectiu"],
+    ),
+    AgentSkill(
+        id=LIST_FINANCIAL_GOALS_WITH_STATUS, name="List financial goals with status",
+        description="List financial goals with their status, target and current valuation.",
+        tags=["finance", "goals"], examples=["Com van els meus objectius financers?"],
+    ),
     AgentSkill(
         id=LIST_ACCOUNTING_ENTRIES,
         name="List accounting entries",
@@ -54,7 +66,7 @@ AGENT_SKILLS = [
         name="Query bank accounts",
         description=(
             "Lists the registered bank accounts. The optional filters object supports exact matches "
-            "on bank_account_id, asset_id, institution_id, iban, account_holder, institution_short_name, bic, currency, account_type, alias, and is_active."
+            "on bank_account_id, asset_id, institution_id, iban, account_holder, institution_short_name, bic, currency, account_type, alias, and asset status."
         ),
         tags=["banking", "finance"],
         examples=["Digues quins comptes bancaris tinc", "Mostra els comptes actius en EUR"],
