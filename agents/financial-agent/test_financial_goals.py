@@ -70,3 +70,47 @@ class GoalTests(unittest.TestCase):
         self.assertFalse(rows(self.root, "financial_goals"))
         goal_turn(self.root, "confirma", update["draft"])
         self.assertEqual(len(list_goals(self.root, date.today())[1]["rows"]), 1)
+
+    def test_project_with_plan(self):
+        from financial_entry_goals import goal_turn
+        text = "Crea un nou objectiu financer comprar una nau industrial de 450000 euros d'aquí a tres anys"
+        extracted = dict(description="Comprar una nau industrial", target_value="450000",
+                         target_currency="EUR", target_date="2029-12-12",
+                         scope_type="global", scope_id="nau industrial")
+        with patch("financial_entry_goals.extract_goal", return_value=extracted):
+            _, update = goal_turn(self.root, text, None)
+        draft = update["draft"]
+        self.assertTrue(draft["ready"])
+        self.assertNotIn("scope_id", draft)
+        plan = "Combinar fons indexats i estalvis bancaris."
+        preview, update = goal_turn(self.root, "Pla: " + plan, draft)
+        self.assertIn(plan, preview)
+        self.assertFalse(rows(self.root, "financial_goals"))
+        goal_turn(self.root, "confirma", update["draft"])
+        goal, = rows(self.root, "financial_goals")
+        self.assertEqual(goal["goal_type"], "project")
+        self.assertIsNone(goal["scope_id"])
+        self.assertEqual(goal["target_date"], date(2029, 12, 12))
+        _, table = list_goals(self.root, date.today())
+        item = dict(zip(table["columns"], table["rows"][0], strict=True))
+        self.assertEqual(item["Pla"], plan)
+        self.assertEqual(item["Descripció"], extracted["description"])
+        self.assertEqual(item["Valor actual"], "—")
+
+    def test_upgrade_preserves_existing_goals(self):
+        from deltalake import DeltaTable, write_deltalake
+        import pyarrow as pa
+        from financial_goals import GOAL_SCHEMA
+        schema = pa.schema([f for f in GOAL_SCHEMA if f.name not in {"description", "plan"}])
+        old = prepare_goal(self.root, self.fields)
+        now = datetime.now(timezone.utc)
+        old.update(financial_goal_id=self.key, created_at=now, updated_at=now)
+        path = str(self.root / "financial_goals")
+        write_deltalake(path, pa.Table.from_pylist([old], schema=schema))
+        init_goals(self.root)
+        version = DeltaTable(path).version()
+        save_goal(self.root, self.fields, self.key)
+        self.assertEqual(DeltaTable(path).version(), version)
+        self.assertEqual(rows(self.root, "financial_goals"), [old])
+        save_goal(self.root, dict(self.fields, plan="Estalviar"), uuid7(now))
+        self.assertEqual(len(rows(self.root, "financial_goals")), 2)

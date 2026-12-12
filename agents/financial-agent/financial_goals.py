@@ -10,8 +10,8 @@ import pyarrow as pa
 from deltalake import DeltaTable, write_deltalake
 
 
-
 GOAL_TYPES = {
+    "project": "Projecte",
     "net_worth": "Patrimoni net", "asset_value": "Valor dels actius",
     "investment_value": "Inversions", "cash_value": "Efectiu", "liability_value": "Passius",
 }
@@ -23,6 +23,8 @@ TIMESTAMP = pa.timestamp("us", tz="UTC")
 GOAL_SCHEMA = pa.schema([
     pa.field("financial_goal_id", pa.string(), nullable=False),
     pa.field("name", pa.string(), nullable=False),
+    ("description", pa.string()),
+    ("plan", pa.string()),
     pa.field("goal_type", pa.string(), nullable=False),
     pa.field("scope_type", pa.string(), nullable=False),
     ("scope_id", pa.string()),
@@ -94,7 +96,10 @@ def prepare_goal(root: Path, fields: dict) -> dict:
     name = fields.get("name")
     if not isinstance(name, str) or not name.strip():
         raise ValueError("Quin nom vols donar a l’objectiu?")
-    kind = fields.get("goal_type")
+    for key in ("description", "plan"):
+        if fields.get(key) is not None and (not isinstance(fields[key], str) or not fields[key].strip()):
+            raise ValueError("La descripció i el pla han de ser textos amb contingut.")
+    kind = fields.get("goal_type", "project")
     scope = fields.get("scope_type", "global")
     operator = fields.get("comparison_operator", "gte")
     status = fields.get("status", "active")
@@ -112,6 +117,8 @@ def prepare_goal(root: Path, fields: dict) -> dict:
     except ValueError:
         raise ValueError("Indica la data en format AAAA-MM-DD.") from None
     return {
+        "description": (fields.get("description") or "").strip() or None,
+        "plan": (fields.get("plan") or "").strip() or None,
         "name": name.strip(), "goal_type": kind, "scope_type": scope,
         "scope_id": resolve_scope(rows(root, "assets"), scope, fields.get("scope_id")),
         "target_value": amount(fields.get("target_value")),
@@ -123,7 +130,12 @@ def prepare_goal(root: Path, fields: dict) -> dict:
 
 def init_goals(root: Path) -> None:
     root.mkdir(parents=True, exist_ok=True)
-    DeltaTable.create(str(root / "financial_goals"), schema=GOAL_SCHEMA, mode="ignore")
+    table = DeltaTable.create(str(root / "financial_goals"), schema=GOAL_SCHEMA, mode="ignore")
+    missing = [key for key in ("description", "plan") if key not in table.schema().to_arrow().names]
+    if missing:
+        from deltalake.schema import Field, PrimitiveType
+
+        table.alter.add_columns([Field(key, PrimitiveType("string"), nullable=True) for key in missing])
 
 
 def save_goal(root: Path, fields: dict, identifier: str) -> None:
@@ -134,6 +146,7 @@ def save_goal(root: Path, fields: dict, identifier: str) -> None:
     root.mkdir(parents=True, exist_ok=True)
     with (root / ".financial_goals.lock").open("a") as lock:
         flock(lock, LOCK_EX)
+        init_goals(root)
         for previous in rows(root, "financial_goals"):
             if previous["financial_goal_id"] == identifier:
                 if all(previous[k] == v for k, v in goal.items()):
@@ -162,6 +175,8 @@ def portfolio(root: Path) -> tuple[list[dict], list[dict]]:
 def valuation(goal: dict, assets: list[dict], liabilities: list[dict]) -> tuple[Decimal | None, str]:
     scope, ref = goal["scope_type"], goal["scope_id"]
     kind = goal["goal_type"]
+    if kind == "project":
+        return None, "Sense seguiment automàtic"
     selected = [a for a in assets if scope == "global"
                 or (scope == "asset" and a["asset_id"] == ref)
                 or (scope == "asset_type" and asset_type_id(a["asset_type"]) == ref)]
@@ -206,10 +221,11 @@ def list_goals(root: Path, today: date) -> tuple[str, dict | None]:
         target = f"{OPERATORS[goal['comparison_operator']]} {goal['target_value']} {goal['target_currency'] or ''}".strip()
         state = {"active": "Actiu", "completed": "Completat", "cancelled": "Cancel·lat"}[goal["status"]]
         detail = unit if value is None else progress(goal, value, today)
-        result.append([goal["name"], GOAL_TYPES[goal["goal_type"]], scope_label(goal, assets), target, str(goal["target_date"] or "—"),
+        result.append([goal["name"], goal.get("description") or "—", goal.get("plan") or "—",
+                       GOAL_TYPES[goal["goal_type"]], scope_label(goal, assets), target, str(goal["target_date"] or "—"),
                        state, f"{value} {unit}" if value is not None else "—",
                        detail if goal["status"] == "active" else "—"])
     return "Objectius financers", {
         "format": "table", "title": "Objectius financers",
-        "columns": ["Nom", "Tipus", "Àmbit", "Fita", "Termini", "Estat", "Valor actual", "Seguiment"], "rows": result,
+        "columns": ["Nom", "Descripció", "Pla", "Tipus", "Àmbit", "Fita", "Termini", "Estat", "Valor actual", "Seguiment"], "rows": result,
     }

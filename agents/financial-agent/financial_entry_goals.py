@@ -8,11 +8,10 @@ from financial_ids import uuid7
 from journal_query import complete_question, local_date
 
 
-FIELDS = {"name", "goal_type", "scope_type", "scope_id", "target_value", "target_currency",
+FIELDS = {"name", "description", "plan", "goal_type", "scope_type", "scope_id", "target_value", "target_currency",
           "target_date", "comparison_operator", "warning_tolerance"}
 QUESTIONS = {
     "name": "Quin nom vols donar a l’objectiu?",
-    "goal_type": "Vols mesurar patrimoni net, actius, inversions, efectiu o passius?",
     "target_value": "Quin import vols assolir?",
 }
 
@@ -20,7 +19,11 @@ QUESTIONS = {
 def extract_goal(text: str, fields: dict) -> dict:
     instructions = f"""Extract only explicit additions or corrections to a financial goal as one JSON object.
 Today is {local_date()}. Current draft: {fields}. Allowed keys: {sorted(FIELDS)}.
-Use name only for a supplied goal name. goal_type must be one of the keys in {GOAL_TYPES}.
+Use a short name and describe the desired final outcome in description, in the user's language.
+Only include plan for a strategy the user provides. Do not invent steps or change the goal when adding a plan.
+goal_type must be one of the keys in {GOAL_TYPES}. For a future purchase use project and global scope.
+The item to buy and the means of funding it are not existing asset references.
+Convert relative years to calendar dates from today. For example, "d’aquí a tres anys" means today plus 3 years.
 scope_type is global, asset or asset_type. For asset use its explicit alias or UUID in scope_id.
 For asset_type set scope_id to the type, e.g. bank_account or investment_account.
 For global use null scope_id. Never invent IDs. Use gte for at least, lte for at most, eq for exactly.
@@ -48,16 +51,22 @@ def goal_turn(root: Path, text: str, draft: dict | None) -> tuple[str, dict]:
 
     update["draft"] = fields
     try:
-        changes = extract_goal(text, fields)
+        label, separator, plan = text.partition(":")
+        if fields and separator and command_text(label) in {"pla", "plan"} and plan.strip():
+            changes = {"plan": plan.strip()}
+        else:
+            changes = extract_goal(text, fields)
         if not changes:
             return "Quina dada de l’objectiu vols indicar o corregir?", update
-        if changes.get("scope_type") == "global":
-            fields.pop("scope_id", None)
         for key, value in changes.items():
             if value is None:
                 fields.pop(key, None)
             else:
                 fields[key] = value
+        if fields.get("scope_type", "global") == "global":
+            fields.pop("scope_id", None)
+        if not fields.get("name") and fields.get("description"):
+            fields["name"] = fields["description"]
         for key, question in QUESTIONS.items():
             if not fields.get(key):
                 return question, update
@@ -77,4 +86,10 @@ def goal_turn(root: Path, text: str, draft: dict | None) -> tuple[str, dict]:
         summary += f" · termini {goal['target_date']}"
     if goal["warning_tolerance"] is not None:
         summary += f" · marge {goal['warning_tolerance']}"
+    if goal["description"] and goal["description"] != goal["name"]:
+        summary += f"\nDescripció · {goal['description']}"
+    if goal["plan"]:
+        summary += f"\nPla · {goal['plan']}"
+    else:
+        summary += "\nPots afegir un pla amb «Pla: ...»."
     return summary + "\nDigues «confirma» per desar-lo o «cancel·la» per descartar-lo.", update
