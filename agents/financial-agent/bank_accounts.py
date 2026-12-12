@@ -11,6 +11,8 @@ ACCOUNT_SCHEMA = pa.schema([
     pa.field("record_id", pa.string(), nullable=False),
     pa.field("iban", pa.string(), nullable=False),
     pa.field("account_holder", pa.string(), nullable=False),
+    ("asset_id", pa.string()),
+    ("institution_id", pa.string()),
     ("bank_name", pa.string()),
     ("bic", pa.string()),
     ("currency", pa.string()),
@@ -30,6 +32,17 @@ def ensure_balance_column(accounts: DeltaTable) -> None:
         accounts.alter.add_columns(
             Field("last_journal_entry_balance", PrimitiveType("decimal(20,2)"), nullable=True)
         )
+
+
+def ensure_account_columns(accounts: DeltaTable) -> None:
+    ensure_balance_column(accounts)
+    names = accounts.schema().to_arrow().names
+    missing = [
+        Field(name, PrimitiveType("string"), nullable=True)
+        for name in ("asset_id", "institution_id") if name not in names
+    ]
+    if missing:
+        accounts.alter.add_columns(missing)
 
 
 def refresh_journal_balances(root: Path, journal: DeltaTable, account_numbers: set[str]) -> None:

@@ -219,6 +219,20 @@ def read_rows(root: Path) -> dict:
     return rows
 
 
+def update_rows(root: Path, rows: dict) -> None:
+    for name, changes in rows.items():
+        key, _ = TABLE_FIELDS[name]
+        schema = SCHEMAS[name]
+        source = pa.Table.from_pylist([
+            {field.name: convert(row[field.name], field.type) for field in schema}
+            for row in changes
+        ], schema=schema)
+        table = DeltaTable(str(root / name))
+        (table.merge(source, f"target.{key} = source.{key}", source_alias="source", target_alias="target")
+         .when_matched_update_all(predicate="target.updated_at <> source.updated_at")
+         .execute())
+
+
 def finish_operation(root: Path, pending: Path, *, bank_locked: bool = False) -> None:
     operation = json.loads(pending.read_text(encoding="utf-8"))
     if operation["action"] == "clean":
@@ -231,22 +245,8 @@ def finish_operation(root: Path, pending: Path, *, bank_locked: bool = False) ->
             from bank_accounts_admin import apply_bank_update
 
             apply_bank_update(root, bank_update, locked=bank_locked)
-        for name, changes in operation["rows"].items():
-            key, _ = TABLE_FIELDS[name]
-            schema = SCHEMAS[name]
-            source = pa.Table.from_pylist([
-                {field.name: convert(row[field.name], field.type) for field in schema}
-                for row in changes
-            ], schema=schema)
-            table = DeltaTable(str(root / name))
-            (table.merge(source, f"target.{key} = source.{key}", source_alias="source", target_alias="target")
-             .when_matched_update_all(predicate="target.updated_at <> source.updated_at")
-             .execute())
+        update_rows(root, operation["rows"])
     else:
-        if bank_account := operation.get("bank_account"):
-            from bank_accounts_admin import import_accounts
-
-            import_accounts(root, [bank_account])
         for name, (key, _) in TABLE_FIELDS.items():
             schema = SCHEMAS[name]
             table = open_table(root, name)
@@ -258,6 +258,17 @@ def finish_operation(root: Path, pending: Path, *, bank_locked: bool = False) ->
             ]
             if rows or table is None:
                 write_deltalake(str(root / name), pa.Table.from_pylist(rows, schema=schema), mode="append")
+        if bank_account := operation.get("bank_account"):
+            from bank_accounts_admin import import_accounts
+
+            import_accounts(root, [bank_account])
+        if asset_updates := operation.get("asset_updates"):
+            update_rows(root, {"assets": asset_updates})
+        if bank_updates := operation.get("bank_updates"):
+            from bank_accounts_admin import apply_bank_update
+
+            for update in bank_updates:
+                apply_bank_update(root, update, locked=bank_locked)
     pending.unlink()
 
 

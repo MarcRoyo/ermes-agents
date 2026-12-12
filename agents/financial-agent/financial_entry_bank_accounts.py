@@ -5,13 +5,16 @@ from financial_entry_common import complete_entry, decode_extraction, extract_fi
 from journal_query import complete_question
 
 
-BANK_FIELDS = "iban account_holder bank_name bic currency account_type alias is_active"
+BANK_FIELDS = (
+    "iban account_holder bank_name bic currency account_type alias is_active "
+    "institution_id description asset_alias status external_code"
+)
 REQUIRED_FIELDS = ("iban", "account_holder")
 EDIT_BY_ID = re.compile(
     r'(?:vull )?(?:modifica(?:r)?|canvia(?:r)?|edita(?:r)?|actualitza(?:r)?) '
     r'(?:el |un )?compte bancari amb (?:record_id|id) (?P<target>[0-9a-f-]{36}) '
     r'(?:per tal que tingui|perquè tingui|per posar) '
-    r'(?P<field>iban|account_holder|bank_name|bic|currency|account_type|alias|is_active) '
+    rf"(?P<field>{'|'.join(BANK_FIELDS.split())}) "
     r'(?P<value>.+)',
     re.IGNORECASE,
 )
@@ -24,14 +27,19 @@ EXPLICIT_BANK_ENTRY = re.compile(
 
 
 def extract_bank_entry(kind, text, draft, allowed, required):
-    if match := EXPLICIT_BANK_ENTRY.fullmatch(text.strip().rstrip(".!?")):
+    match = EXPLICIT_BANK_ENTRY.fullmatch(text.strip().rstrip(".!?"))
+    if match and not re.search(
+        r"[,;:]|\b(?:amb|institució|entitat|descripció|àlies|moneda|estat|"
+        r"bank_name|institution_id|description|asset_alias|status|external_code)\b",
+        match["holder"], re.IGNORECASE,
+    ):
         return {"iban": match["iban"], "account_holder": match["holder"].strip(' «»"')}
     return extract_fields(kind, text, draft, allowed, required)
 
 
 def bank_account_turn(text: str, draft: dict | None) -> tuple[str, dict]:
     return complete_entry(
-        "bank", text, draft, f"{BANK_FIELDS} description asset_alias", REQUIRED_FIELDS,
+        "bank", text, draft, BANK_FIELDS, REQUIRED_FIELDS,
         extract=extract_bank_entry,
     )
 
@@ -54,6 +62,8 @@ Targets is an array containing the explicitly stated existing record_id, IBAN, a
 If already selected ({selected}), only name a target if the user identifies it explicitly.
 Changes is an object containing only explicitly requested new values for: {BANK_FIELDS}.
 Never confuse an existing IBAN with a replacement IBAN. Keep the account holder's name intact.
+Use asset_alias for the asset's alias and alias for the bank account's alias.
+Use institution_id only for an explicitly supplied institution UUID.
 Use booleans for is_active and null only to clear a field explicitly. Never infer values.""",
         max_tokens=450,
     ).strip()

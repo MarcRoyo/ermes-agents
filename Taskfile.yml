@@ -61,6 +61,11 @@ tasks:
     cmds:
       - .venv/bin/python agents/financial-agent/bank_accounts_admin.py import
 
+  bank-accounts:link-assets:
+    desc: Link existing bank accounts to assets and fill unambiguous institutions
+    cmds:
+      - .venv/bin/python agents/financial-agent/bank_accounts_admin.py link-assets
+
   bank-accounts:clean:
     desc: Delete all rows from the bank_accounts Delta table
     cmds:
