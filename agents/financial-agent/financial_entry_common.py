@@ -31,7 +31,7 @@ required field, in order {required}. Do not invent IDs, amounts, names or values
 For a brokerage or managed account, an explicitly named institution may be used in the
 description if no separate account name is supplied. Put the supplied account name in description.
 Only extract alias or asset_alias when the user explicitly supplies an alias.
-Never put an institution name in institution_id.
+When allowed, always extract an explicitly named institution as institution_name. Use institution_id only for a supplied UUID.
 Use numeric JSON values for amounts and boolean for is_active. Use decimal ratios for
 returns and volatility (5% = 0.05). Use ISO 8601 with timezone for valuation_at when supplied.
 Use null only when the user explicitly asks to remove a previously supplied field.
@@ -52,6 +52,24 @@ def decode_extraction(raw: str) -> dict:
     if not isinstance(parsed, dict):
         raise ValueError("Expected financial field values")
     return parsed
+
+
+def resolve_institution(fields: dict) -> None:
+    name = fields.get("institution_name")
+    if name is None:
+        if "institution_name" in fields:
+            fields.pop("institution_name")
+            fields.setdefault("institution_id", None)
+        return
+    result = call_financial_data_tool("find_institutions", {"targets": [str(name)]})
+    matches = result.get("records", [])
+    if len(matches) != 1:
+        raise DataSelectionError("Indica l’ID d’una institució existent o crea’n una de nova.")
+    identifier = matches[0]["intitution_id"]
+    if fields.get("institution_id") and fields["institution_id"] != identifier:
+        raise DataSelectionError("El nom i l’ID de la institució no coincideixen.")
+    fields.pop("institution_name")
+    fields["institution_id"] = identifier
 
 
 def complete_entry(
@@ -84,6 +102,9 @@ def complete_entry(
             return "No he pogut interpretar les dades. Torna a indicar els camps que vols afegir.", {
                 "format": "financial_draft", "draft": fields,
             }
+        if "institution_name" in extracted or "institution_id" in extracted:
+            fields.pop("institution_id", None)
+            fields.pop("institution_name", None)
         for key, value in extracted.items():
             if value is None:
                 fields.pop(key, None)
@@ -95,6 +116,10 @@ def complete_entry(
         fields.setdefault("alias", asset_alias(str(fields["description"])))
     if kind in {"asset", "liability", "managed", "brokerage"}:
         fields.setdefault("status", "active")
+    try:
+        resolve_institution(fields)
+    except DataSelectionError as exc:
+        return str(exc), {"format": "financial_draft", "draft": fields}
     summary = "\n".join(f"- {FIELD_HELP[key][0]}: {value}" for key, value in fields.items() if key not in {"asset_id", identifier})
     if missing:
         prompt = "Falta indicar: " + ", ".join(FIELD_HELP[field][0] for field in missing) + ".\n\n" + FIELD_HELP[missing[0]][1]
@@ -124,6 +149,7 @@ def update_entry(
 ) -> tuple[str, dict | None]:
     draft = dict(draft)
     command = command_text(text)
+    options = {"brokerage": True} if draft.get("kind") == "brokerage" else {}
     records = draft.get("records", [])
     changes = dict(draft.get("changes", {}))
     if command in CONFIRM_COMMANDS:
@@ -131,6 +157,7 @@ def update_entry(
             return "Primer cal identificar el registre i revisar els canvis.", draft
         try:
             result = call_financial_data_tool(save_tool, {
+                **options,
                 "versions": {record[id_field]: record["version"] for record in records},
                 "changes": changes,
             })
@@ -156,6 +183,9 @@ def update_entry(
         if requested - set.union(*identifiers) or not all(requested & values for values in identifiers):
             return "La selecció ha canviat. Digues «cancel·la» per iniciar una altra edició.", draft
 
+    if "institution_name" in extracted or "institution_id" in extracted:
+        changes.pop("institution_id", None)
+        changes.pop("institution_name", None)
     changes.update(extracted)
     draft["changes"] = changes
     try:
@@ -167,7 +197,7 @@ def update_entry(
             if not targets:
                 return target_prompt, draft
             draft["targets"] = targets
-            result = call_financial_data_tool(lookup_tool, {"targets": targets})
+            result = call_financial_data_tool(lookup_tool, {"targets": targets, **options})
             records = result.get("records", [])
             if not records:
                 draft["unresolved_target"] = result.get("target")
@@ -183,7 +213,9 @@ def update_entry(
 
         if not changes:
             return "Quin camp vols modificar i quin valor hi vols posar?", draft
+        resolve_institution(changes)
         validation = call_financial_data_tool(check_tool, {
+            **options,
             "versions": {record[id_field]: record["version"] for record in records},
             "changes": changes,
         })

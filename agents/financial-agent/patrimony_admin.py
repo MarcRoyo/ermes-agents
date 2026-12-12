@@ -25,7 +25,7 @@ TIMESTAMP = pa.timestamp("us", tz="UTC")
 TEXT = pa.string()
 TABLE_FIELDS = {
     "assets": ("asset_id", [
-        ("alias", TEXT), ("description", TEXT), ("asset_type", TEXT), ("institution_id", TEXT),
+        ("alias", TEXT), ("description", TEXT), ("asset_type", TEXT), ("institution_short_name", TEXT), ("institution_id", TEXT),
         ("currency", TEXT), ("external_code", TEXT), ("status", TEXT),
     ]),
     "liabilities": ("liability_id", [
@@ -125,6 +125,17 @@ def convert(value, kind):
     return str(value).strip()
 
 
+def sync_institution(asset: dict, institutions: dict) -> None:
+    identifier = asset.get("institution_id")
+    if identifier is None:
+        asset["institution_short_name"] = None
+        return
+    identifier = str(UUID(identifier))
+    if identifier not in institutions:
+        raise ValueError("La institució no existeix. Busca una institució registrada o crea’n una de nova.")
+    asset.update(institution_id=identifier, institution_short_name=institutions[identifier]["short_name"])
+
+
 def plan_import(document: dict, existing: dict) -> dict:
     created_at = datetime.now(timezone.utc)
     refs = {name: {} for name in TABLE_FIELDS}
@@ -157,6 +168,7 @@ def plan_import(document: dict, existing: dict) -> dict:
             if row.get("institution_id"):
                 row["institution_id"] = str(UUID(row["institution_id"]))
             if name == "assets":
+                sync_institution(row, existing["intitutions"])
                 asset_id = UUID(item[key])
                 if asset_id.version != 7:
                     raise ValueError("assets.asset_id must be a UUIDv7.")
@@ -216,6 +228,8 @@ def read_rows(root: Path) -> dict:
     for name, (key, _) in TABLE_FIELDS.items():
         table = open_table(root, name)
         rows[name] = {row[key]: row for row in table.to_pyarrow_table().to_pylist()} if table else {}
+    table = open_table(root, "intitutions")
+    rows["intitutions"] = {r["intitution_id"]: r for r in table.to_pyarrow_table().to_pylist()} if table else {}
     return rows
 
 

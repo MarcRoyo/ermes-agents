@@ -10,7 +10,7 @@ from financial_entry_managed_investment_accounts import (
 
 FIELDS = {
     "brokerage": (
-        "alias description status institution_id currency external_code account_code cash_account_asset_id "
+        "alias description status institution_name institution_id currency external_code account_code cash_account_asset_id "
         "brokerage_account_code settlement_account_asset_id current_market_value cash_balance "
         "unrealized_gain_loss realized_gain_loss valuation_at",
         ("description",),
@@ -25,10 +25,10 @@ FIELDS = {
 
 ENTRY_KINDS = {*FIELDS, "bank", "managed", "institution", "unclassified"}
 KIND_PATTERNS = {
-    "institution": r"institucio(?:ns|n|nes)?|intitutions?|institutions?",
-    "managed": r"carter(?:a gestionada|es gestionades)|(?:comptes?|conta|contes|compta|cuentas?) (?:de valors |d'inversio |de inversion )(?:gestionad[ao]s?|gestionats?)|managed (?:account|portfolio)",
+    "managed": r"carter(?:a gestionada|es gestionades|a de inversion|a d'inversio)|(?:comptes?|conta|contes|compta|cuentas?) (?:de valors |d'inversio |de inversion )(?:gestionad[ao]s?|gestionats?)|managed (?:account|portfolio)",
     "brokerage": r"(?:compte|conta|compta|cuenta) de valor(?:s|es)|brokerage account",
     "bank": r"(?:comptes?|conta|contes|compta|cuentas?) (?:bancari(?:s|a|es|o|os)?|corrent(?:s)?)|bank accounts?",
+    "institution": r"institucio(?:ns|n|nes)?|intitutions?|institutions?",
     "liability": r"passiu|pasivo|liability",
     "asset": r"actiu|activo|asset",
 }
@@ -82,9 +82,9 @@ def edit_turn(text: str, draft: dict | None) -> tuple[str, dict]:
             "Quin tipus de registre vols modificar? Per exemple, una cartera gestionada o un compte bancari.",
             {"format": "financial_edit_draft", "draft": draft},
         )
-    if kind not in {"managed", "bank", "institution"}:
+    if kind not in {"managed", "brokerage", "bank", "institution"}:
         return (
-            "L’edició des del xat està disponible per a carteres gestionades, comptes bancaris i institucions.",
+            "L’edició des del xat està disponible per a carteres gestionades, institucions de comptes de valors, comptes bancaris i institucions.",
             {"format": "financial_edit_draft", "draft": None},
         )
     if original := draft.pop("original_request", None):
@@ -93,6 +93,7 @@ def edit_turn(text: str, draft: dict | None) -> tuple[str, dict]:
     handler = {
         "bank": bank_account_update_turn,
         "managed": managed_investment_update_turn,
+        "brokerage": managed_investment_update_turn,
         "institution": institution_update_turn,
     }[kind]
     response, update = handler(text, draft)

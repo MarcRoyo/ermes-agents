@@ -18,10 +18,10 @@ from bank_accounts import ACCOUNT_SCHEMA, ensure_account_columns, normalize_iban
 
 
 from financial_ids import asset_alias, uuid7
-from patrimony_admin import finish_operation, open_table, plan_import, read_rows, write_operation
+from patrimony_admin import finish_operation, open_table, plan_import, sync_institution, read_rows, write_operation
 
 
-BANK_ASSET_FIELDS = ("asset_alias", "description", "status", "external_code")
+BANK_ASSET_FIELDS = ("institution_id", "asset_alias", "description", "status", "external_code")
 
 
 def bank_asset(bank: dict, fields: dict, asset_id: str) -> dict:
@@ -36,20 +36,16 @@ def bank_asset(bank: dict, fields: dict, asset_id: str) -> dict:
         "status": fields.get("status", "active" if bank["is_active"] else "inactive"),
         "external_code": fields.get("external_code", bank["iban"]),
     }
-    for field in ("currency", "institution_id"):
-        if bank.get(field) is not None:
-            asset[field] = bank[field]
+    if bank.get("currency") is not None:
+        asset["currency"] = bank["currency"]
+    if fields.get("institution_id") is not None:
+        asset["institution_id"] = fields["institution_id"]
     return asset
 
 
 def registered_institutions(root: Path) -> dict:
     table = open_table(root, "intitutions")
     return {row["intitution_id"]: row for row in table.to_pyarrow_table().to_pylist()} if table is not None else {}
-
-
-def validate_bank_institution(root: Path, institution_id: str | None) -> None:
-    if institution_id is not None and institution_id not in registered_institutions(root):
-        raise ValueError("La institució indicada no existeix.")
 
 
 def link_bank_assets(root: Path, config: Path) -> tuple[int, int]:
@@ -65,8 +61,7 @@ def link_bank_assets(root: Path, config: Path) -> tuple[int, int]:
                 return 0, 0
             ensure_account_columns(table)
             existing = read_rows(root)
-            institutions = registered_institutions(root)
-            new_assets, asset_updates, bank_updates = [], [], []
+            new_assets, bank_updates = [], []
             accounts = table.to_pyarrow_table().to_pylist()
             linked = {row["asset_id"] for row in accounts if row["asset_id"]}
             if len(linked) != sum(bool(row["asset_id"]) for row in accounts):
@@ -85,24 +80,11 @@ def link_bank_assets(root: Path, config: Path) -> tuple[int, int]:
                 if len(matches) > 1 or (matches and matches[0]["asset_id"] in linked):
                     raise ValueError("Hi ha un vincle ambigu entre un compte bancari i els seus actius.")
                 asset = matches[0] if matches else None
-                institution_id = bank["institution_id"] or (asset and asset["institution_id"])
-                if institution_id is None and bank["bank_name"]:
-                    name = bank["bank_name"].strip().casefold()
-                    institution_matches = [
-                        identifier for identifier, institution in institutions.items()
-                        if name in {institution[key].strip().casefold() for key in ("short_name", "official_name")}
-                    ]
-                    if len(institution_matches) == 1:
-                        institution_id = institution_matches[0]
-                if institution_id is not None and institution_id not in institutions:
-                    raise ValueError("La institució indicada no existeix.")
                 asset_id = asset["asset_id"] if asset else uuid7(datetime.now(timezone.utc))
                 if asset is None:
-                    new_assets.append(bank_asset(bank | {"institution_id": institution_id}, {}, asset_id))
-                elif asset["institution_id"] != institution_id:
-                    asset_updates.append(asset | {"institution_id": institution_id, "updated_at": datetime.now(timezone.utc)})
+                    new_assets.append(bank_asset(bank, {}, asset_id))
                 linked.add(asset_id)
-                bank_updates.append({"record_id": bank["record_id"], "asset_id": asset_id, "institution_id": institution_id})
+                bank_updates.append({"record_id": bank["record_id"], "asset_id": asset_id})
             if bank_updates:
                 schema = json.loads((config / "assets/assets.schema.json").read_text(encoding="utf-8"))
                 document = {"schema_version": 1, "assets": new_assets}
@@ -110,7 +92,6 @@ def link_bank_assets(root: Path, config: Path) -> tuple[int, int]:
                 rows = plan_import(document, existing)
                 write_operation(root, pending, {
                     "action": "import", "rows": rows, "bank_updates": bank_updates,
-                    "asset_updates": asset_updates,
                 }, bank_locked=True)
     return len(bank_updates), len(new_assets)
 
@@ -139,8 +120,6 @@ def load_accounts(file_path: Path, schema_path: Path) -> list[dict]:
         for key in ("bic", "currency"):
             if key in row:
                 row[key] = row[key].upper()
-        if "institution_id" in row:
-            row["institution_id"] = str(UUID(row["institution_id"]))
         row.setdefault("is_active", True)
         accounts.append(row)
     return accounts
@@ -220,9 +199,50 @@ def clean_accounts(financial_root: Path) -> int:
         return count
 
 
+def migrate_institutions(root: Path) -> None:
+    with (root / ".patrimony.lock").open("a") as lock, (root / ".bank_accounts.lock").open("a") as bank_lock:
+        flock(lock, LOCK_EX)
+        flock(bank_lock, LOCK_EX)
+        if (root / ".patrimony-pending.json").exists():
+            raise ValueError("Finish the pending patrimony operation first.")
+        assets = DeltaTable(str(root / "assets"))
+        banks = DeltaTable(str(root / "bank_accounts"))
+        source = assets.to_pyarrow_table()
+        accounts = banks.to_pyarrow_table()
+        rows = source.to_pylist()
+        by_id = {row["asset_id"]: row for row in rows}
+        institutions = registered_institutions(root)
+        for bank in accounts.to_pylist():
+            asset = by_id.get(bank.get("asset_id"))
+            if not asset or asset["asset_type"] != "bank_account":
+                raise ValueError("Run link-assets before migrating institutions.")
+            identifier = asset.get("institution_id") or bank.get("institution_id")
+            if bank.get("institution_id") and bank["institution_id"] != identifier:
+                raise ValueError("Conflicting institution IDs.")
+            if name := bank.get("bank_name"):
+                matches = [key for key, row in institutions.items()
+                           if name.strip().casefold() in {row[k].strip().casefold() for k in ("short_name", "official_name")}]
+                if identifier is None and len(matches) == 1:
+                    identifier = matches[0]
+                if identifier not in matches:
+                    raise ValueError("Resolve the bank name before removing it.")
+            asset["institution_id"] = identifier
+        for row in rows:
+            sync_institution(row, institutions)
+        schema = source.schema
+        if "institution_short_name" not in schema.names:
+            schema = schema.append(pa.field("institution_short_name", pa.string()))
+        migrated = pa.Table.from_pylist(rows, schema=schema)
+        if not migrated.equals(source):
+            write_deltalake(assets, migrated, mode="overwrite", schema_mode="overwrite")
+        obsolete = [name for name in ("bank_name", "institution_id") if name in accounts.column_names]
+        if obsolete:
+            write_deltalake(banks, accounts.drop(obsolete), mode="overwrite", schema_mode="overwrite")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Maintain bank accounts")
-    parser.add_argument("operation", choices=("validate", "import", "clean", "link-assets"))
+    parser.add_argument("operation", choices=("validate", "import", "clean", "link-assets", "migrate-institutions"))
     args = parser.parse_args()
     default_root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ermes"
     data_root = Path(os.environ.get("ERMES_DATA_ROOT") or default_root).expanduser()
@@ -230,6 +250,9 @@ def main() -> None:
     financial_root = data_root / "financial-agent/data"
 
     try:
+        if args.operation == "migrate-institutions":
+            migrate_institutions(financial_root)
+            return
         if args.operation == "link-assets":
             linked, created = link_bank_assets(financial_root, config_root.parent)
             print(f"Linked {linked} bank accounts. Created {created} assets.")
@@ -244,8 +267,6 @@ def main() -> None:
         ).expanduser()
         accounts = load_accounts(file_path, schema_path)
         if args.operation == "import":
-            for account in accounts:
-                validate_bank_institution(financial_root, account.get("institution_id"))
             inserted, skipped = import_accounts(financial_root, accounts)
             link_bank_assets(financial_root, config_root.parent)
             print(f"Imported {inserted} accounts into bank_accounts. Skipped {skipped} existing IBANs.")
