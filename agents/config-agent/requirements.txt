@@ -1,3 +1,4 @@
+PyYAML==6.0.3
 python-dotenv==1.1.1
 fastmcp==2.13.1
 pygame==2.6.1

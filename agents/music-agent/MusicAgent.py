@@ -101,7 +101,6 @@ class MusicAgent:
         ]
         metadata = {
             "domain": "music",
-            "intents": ["musica", "para-musica"],
             "skills": {
                 skill.id: {
                     "outputs": [{"name": "response", "type": "common.text.v1"}],

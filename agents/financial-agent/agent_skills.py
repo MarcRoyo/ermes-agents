@@ -26,7 +26,7 @@ QUERY_PATRIMONY = "query_patrimony"
 
 
 AGENT_SKILLS = [
-    AgentSkill(id=LIST_BUDGETS, name="List budgets", description="List budgets by period.",
+    AgentSkill(id=LIST_BUDGETS, name="List budgets", description="List planned budgets (pressupostos) by period.",
                tags=["finance", "budgets"], examples=["Llista els pressupostos"]),
     AgentSkill(id=CREATE_BUDGET, name="Create budget", description="Create a period budget after confirmation.",
                tags=["finance", "budgets"], examples=["Crea un pressupost per al gener"]),
@@ -74,11 +74,11 @@ AGENT_SKILLS = [
         id=QUERY_BANK_ACCOUNTS,
         name="Query bank accounts",
         description=(
-            "Lists the registered bank accounts. The optional filters object supports exact matches "
+            "Query bank accounts. Llistar comptes bancaris, incloent saldos i IBAN. Optional filters match "
             "on bank_account_id, asset_id, institution_id, iban, account_holder, institution_short_name, bic, currency, account_type, alias, and asset status."
         ),
         tags=["banking", "finance"],
-        examples=["Digues quins comptes bancaris tinc", "Mostra els comptes actius en EUR"],
+        examples=["Voldria llistar les meves contes bancaries", "Voldria llistar els meus comptes bancaris", "Digues quins comptes bancaris tinc", "Mostra els comptes actius en EUR"],
     ),
     AgentSkill(
         id=ADD_CATEGORY,
@@ -181,7 +181,7 @@ _WRITES = _DRAFTS | {ADD_CATEGORY, IMPORT_ATTACHED_FILE, AUTO_CATEGORIZE_JOURNAL
 _EXCLUSIONS = {
     CREATE_BUDGET: ["Changing an existing budget", "Executing bank transactions"],
     EDIT_BUDGET: ["Creating a new budget"],
-    LIST_BUDGETS: ["Changing budget data"],
+    LIST_BUDGETS: ["Bank account listings", "Changing budget data"],
     READ_ATTACHED_FILE: ["Importing movements"],
     LIST_ACCOUNTING_ENTRIES: ["Filtered or summarized queries"],
     FINANCIAL_ENTRY: ["Editing an existing record", "Creating budgets or goals"],
@@ -219,6 +219,5 @@ def _contract(skill):
 
 SKILL_METADATA = {
     "domain": "financial",
-    "intents": ["finances"],
     "skills": {skill.id: _contract(skill) for skill in AGENT_SKILLS},
 }

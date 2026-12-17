@@ -1,3 +1,5 @@
+from pathlib import Path
+from domain_registry import domains_endpoint
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import asyncio
@@ -136,12 +138,9 @@ class ConfigAgent:
         return last_id + 1
 
     def create_all_embeddings(self, insert_into_db: bool = True):
-        new_id = self.create_embeddings_of_type("hora", 0, insert_into_db=insert_into_db)
-        new_id = self.create_embeddings_of_type("temps", new_id, insert_into_db=insert_into_db)
-        new_id = self.create_embeddings_of_type("musica", new_id, insert_into_db=insert_into_db)
-        new_id = self.create_embeddings_of_type("para-musica", new_id, insert_into_db=insert_into_db)
-        new_id = self.create_embeddings_of_type("index", new_id, insert_into_db=insert_into_db)
-        self.create_embeddings_of_type("train", new_id, insert_into_db=insert_into_db)
+        new_id = 0
+        for path in sorted(Path("data").glob("*.json")):
+            new_id = self.create_embeddings_of_type(path.stem, new_id, insert_into_db=insert_into_db)
 
     def jobs_manager_threaded(self, jobs_queue: Queue, stop_event: threading.Event):
         
@@ -301,17 +300,16 @@ class ConfigAgent:
                        tags=["weather"], examples=["Quin temps fa?"]),
         ]
         domains = {
-            "get_time": ("time", ["hora"]),
-            "get_weather": ("weather", ["temps"]),
-            "indexa": ("config", ["index"]),
-            "train": ("config", ["train"]),
+            "get_time": "time",
+            "get_weather": "weather",
+            "indexa": "config",
+            "train": "config",
         }
         metadata = {
             "domain": "config",
             "skills": {
                 skill.id: {
-                    "domain": domains[skill.id][0],
-                    "intents": domains[skill.id][1],
+                    "domain": domains[skill.id],
                     "outputs": [{"name": "response", "type": "common.text.v1"}],
                     "effects": [{"id": "job_queued", "description": skill.description}]
                     if "config" in skill.tags else [],
@@ -377,7 +375,9 @@ def main():
     logger.setLevel(logging.DEBUG)
     try:
         config_agent = ConfigAgent(logger=logger)
-        uvicorn.run(config_agent.server.build(), host='0.0.0.0', port=9998)
+        app = config_agent.server.build()
+        app.add_route("/domains", domains_endpoint, methods=["GET"])
+        uvicorn.run(app, host="0.0.0.0", port=9998)
     except KeyboardInterrupt:
         config_agent.finalize_agent()
         print("Interrupted — exiting")
