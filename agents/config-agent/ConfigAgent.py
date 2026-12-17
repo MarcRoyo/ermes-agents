@@ -300,11 +300,18 @@ class ConfigAgent:
             AgentSkill(id="get_weather", name="Temps actual", description="Latest temperature reading.",
                        tags=["weather"], examples=["Quin temps fa?"]),
         ]
+        domains = {
+            "get_time": ("time", ["hora"]),
+            "get_weather": ("weather", ["temps"]),
+            "indexa": ("config", ["index"]),
+            "train": ("config", ["train"]),
+        }
         metadata = {
             "domain": "config",
-            "intents": ["hora", "temps", "index", "train"],
             "skills": {
                 skill.id: {
+                    "domain": domains[skill.id][0],
+                    "intents": domains[skill.id][1],
                     "outputs": [{"name": "response", "type": "common.text.v1"}],
                     "effects": [{"id": "job_queued", "description": skill.description}]
                     if "config" in skill.tags else [],
