@@ -14,6 +14,7 @@ from a2a.server.tasks import InMemoryTaskStore
 from a2a.types import (
     AgentCapabilities,
     AgentCard,
+    AgentExtension,
     AgentSkill,
     DataPart,
 )
@@ -98,6 +99,17 @@ class MusicAgent:
             AgentSkill(id="baixa-volum", name="Lower volume", description="Reduce music volume.",
                        tags=["music"], examples=["Baixa el volum"]),
         ]
+        metadata = {
+            "domain": "music",
+            "intents": ["musica", "para-musica"],
+            "skills": {
+                skill.id: {
+                    "outputs": [{"name": "response", "type": "common.text.v1"}],
+                    "effects": [{"id": "player_command", "description": skill.description}],
+                    "execution": {"side_effect": "write", "idempotent": skill.id != "posa-musica"},
+                } for skill in skills
+            },
+        }
         public_agent_card = AgentCard(
             name="Music Agent",
             description="Music services",
@@ -105,7 +117,9 @@ class MusicAgent:
             version="1.0.0",
             default_input_modes=["text", "application/json"],
             default_output_modes=["text"],
-            capabilities=AgentCapabilities(streaming=False),
+            capabilities=AgentCapabilities(streaming=False, extensions=[
+                AgentExtension(uri="urn:ermes:skills:v1", params=metadata),
+            ]),
             skills=skills,
         )
 

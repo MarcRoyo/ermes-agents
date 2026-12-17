@@ -15,7 +15,7 @@ from a2a.server.apps import A2AStarletteApplication
 from a2a.server.events import EventQueue
 from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.tasks import InMemoryTaskStore
-from a2a.types import AgentCapabilities, AgentCard, DataPart, Part
+from a2a.types import AgentCapabilities, AgentCard, AgentExtension, DataPart, Part
 from a2a.utils import new_agent_text_message
 from deltalake.exceptions import DeltaError
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
@@ -35,6 +35,7 @@ from data_selection_client import (
 )
 from agent_skills import (
     AGENT_SKILLS,
+    SKILL_METADATA,
     ACCOUNTING_COMMANDS,
     ACCOUNTING_TITLE,
     ADD_CATEGORY,
@@ -429,7 +430,9 @@ class FinancialAgent:
             version="1.0.0",
             default_input_modes=["text", "application/json"],
             default_output_modes=["text"],
-            capabilities=AgentCapabilities(streaming=False),
+            capabilities=AgentCapabilities(streaming=False, extensions=[
+                AgentExtension(uri="urn:ermes:skills:v1", params=SKILL_METADATA),
+            ]),
             skills=AGENT_SKILLS,
         )
         return A2AStarletteApplication(

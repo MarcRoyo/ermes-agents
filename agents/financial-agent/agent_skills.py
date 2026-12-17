@@ -152,3 +152,73 @@ AGENT_SKILLS = [
         examples=["Llista les meves carteres gestionades", "Llista les meves institucions"],
     ),
 ]
+
+
+def _input(name, kind, description, required=True):
+    return {"name": name, "type": kind, "description": description, "required": required}
+
+
+_RECORD = _input("record_id", "common.uuid.v1", "Journal entry UUID")
+_CATEGORY = _input("category", "financial.category_reference.v1", "Category name or ID")
+_INPUTS = {
+    QUERY_BANK_ACCOUNTS: [_input("filters", "financial.account_filters.v1", "Exact matches", False)],
+    QUERY_JOURNAL_ENTRIES: [{**_RECORD, "required": False}],
+    QUERY_PATRIMONY: [_input("view", "financial.patrimony_view.v1", "Holdings group")],
+    ADD_CATEGORY: [
+        _input("name", "common.string.v1", "Category name"),
+        _input("type", "financial.category_type.v1", "INCOME or EXPENSE"),
+        _input("parent_id", "common.uuid.v1", "Parent category", False),
+        _input("description", "common.string.v1", "Category description", False),
+        _input("is_active", "common.boolean.v1", "Active flag", False),
+        _input("sort_order", "common.integer.v1", "Display order", False),
+    ],
+    ASSIGN_JOURNAL_CATEGORY: [_CATEGORY],
+    ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID: [_RECORD, _CATEGORY],
+}
+_DRAFTS = {CREATE_BUDGET, EDIT_BUDGET, CREATE_FINANCIAL_GOAL, FINANCIAL_ENTRY, EDIT_FINANCIAL_RECORD}
+_WRITES = _DRAFTS | {ADD_CATEGORY, IMPORT_ATTACHED_FILE, AUTO_CATEGORIZE_JOURNAL_ENTRIES,
+                     ASSIGN_JOURNAL_CATEGORY, ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID}
+_EXCLUSIONS = {
+    CREATE_BUDGET: ["Changing an existing budget", "Executing bank transactions"],
+    EDIT_BUDGET: ["Creating a new budget"],
+    LIST_BUDGETS: ["Changing budget data"],
+    READ_ATTACHED_FILE: ["Importing movements"],
+    LIST_ACCOUNTING_ENTRIES: ["Filtered or summarized queries"],
+    FINANCIAL_ENTRY: ["Editing an existing record", "Creating budgets or goals"],
+}
+
+
+def _contract(skill):
+    draft = skill.id in _DRAFTS
+    write = skill.id in _WRITES
+    conditions = []
+    if "requires:attachments" in skill.tags:
+        conditions.append({"id": "attachment", "description": "Uploaded file in the current session"})
+    if "requires:selection" in skill.tags:
+        conditions.append({"id": "selection", "description": "A journal selection is available"})
+    outputs = [{"name": "response", "type": "common.text.v1"}]
+    if draft:
+        outputs.append({"name": "draft", "type": "financial.draft.v1"})
+    elif not write and skill.id != READ_ATTACHED_FILE:
+        outputs.append({"name": "table", "type": "common.table.v1"})
+    return {
+        "inputs": _INPUTS.get(skill.id, []),
+        "outputs": outputs,
+        "exclusions": _EXCLUSIONS.get(skill.id, []),
+        "preconditions": conditions,
+        "effects": [{"id": skill.id, "description": skill.description}] if write else [],
+        "execution": {
+            "side_effect": "write" if write else "read",
+            "idempotent": not write,
+            # The agent itself previews and confirms drafts before committing them.
+            "requires_confirmation": False,
+            "required_permissions": [],
+        },
+    }
+
+
+SKILL_METADATA = {
+    "domain": "financial",
+    "intents": ["finances"],
+    "skills": {skill.id: _contract(skill) for skill in AGENT_SKILLS},
+}

@@ -15,6 +15,7 @@ from a2a.server.tasks import InMemoryTaskStore
 from a2a.types import (
     AgentCapabilities,
     AgentCard,
+    AgentExtension,
     AgentSkill,
     DataPart,
 )
@@ -299,6 +300,22 @@ class ConfigAgent:
             AgentSkill(id="get_weather", name="Temps actual", description="Latest temperature reading.",
                        tags=["weather"], examples=["Quin temps fa?"]),
         ]
+        metadata = {
+            "domain": "config",
+            "intents": ["hora", "temps", "index", "train"],
+            "skills": {
+                skill.id: {
+                    "outputs": [{"name": "response", "type": "common.text.v1"}],
+                    "effects": [{"id": "job_queued", "description": skill.description}]
+                    if "config" in skill.tags else [],
+                    "execution": {
+                        "side_effect": "write" if "config" in skill.tags else "read",
+                        "idempotent": "config" not in skill.tags,
+                        "requires_confirmation": "requires:confirmation" in skill.tags,
+                    },
+                } for skill in skills
+            },
+        }
         public_agent_card = AgentCard(
             name="Config Agent",
             description="Config services",
@@ -306,7 +323,9 @@ class ConfigAgent:
             version="1.0.0",
             default_input_modes=["text", "application/json"],
             default_output_modes=["text"],
-            capabilities=AgentCapabilities(streaming=False),
+            capabilities=AgentCapabilities(streaming=False, extensions=[
+                AgentExtension(uri="urn:ermes:skills:v1", params=metadata),
+            ]),
             skills=skills,
         )
 
