@@ -1,0 +1,6 @@
+**/test_*.py
+**/*_test.py
+**/tests
+**/__pycache__
+**/.pytest_cache
+**/*_admin.py

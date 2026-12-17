@@ -38,6 +38,7 @@ from agent_skills import (
     ACCOUNTING_COMMANDS,
     ACCOUNTING_TITLE,
     ADD_CATEGORY,
+    CREATE_BUDGET, EDIT_BUDGET, LIST_BUDGETS,
     CREATE_FINANCIAL_GOAL,
     LIST_FINANCIAL_GOALS_WITH_STATUS,
     ASSIGN_JOURNAL_CATEGORY,
@@ -55,6 +56,8 @@ from agent_skills import (
     QUERY_PATRIMONY,
     READ_ATTACHED_FILE,
 )
+from budgets import list_budgets
+from financial_entry_budgets import budget_turn
 from financial_entry_goals import goal_turn
 from financial_goals import list_goals
 from financial_entry import ENTRY_KINDS, edit_turn, entry_turn
@@ -458,6 +461,22 @@ class FinancialAgentExecutor(AgentExecutor):
                         await self.enqueue_result(event_queue, "Indica un esborrany d’edició vàlid.")
                         return
                     result, update = await asyncio.to_thread(edit_turn, context.get_user_input(), draft)
+                    await self.enqueue_result(event_queue, result, update)
+                    return
+                if skill in (CREATE_BUDGET, EDIT_BUDGET, LIST_BUDGETS):
+                    try:
+                        root = Path(os.environ["ERMES_FINANCIAL_DATA_ROOT"])
+                        if skill == LIST_BUDGETS:
+                            result, update = await asyncio.to_thread(list_budgets, root)
+                        else:
+                            draft = part.root.data.get("draft")
+                            if draft is not None and not isinstance(draft, dict):
+                                raise ValueError("Invalid budget draft")
+                            result, update = await asyncio.to_thread(
+                                budget_turn, root, context.get_user_input(), draft, skill == EDIT_BUDGET,
+                            )
+                    except (DeltaError, OSError, KeyError, TypeError, ValueError):
+                        result, update = "No he pogut processar els pressupostos.", None
                     await self.enqueue_result(event_queue, result, update)
                     return
                 if skill in (CREATE_FINANCIAL_GOAL, LIST_FINANCIAL_GOALS_WITH_STATUS):

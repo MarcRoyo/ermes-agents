@@ -1,6 +1,9 @@
 from a2a.types import AgentSkill
 
 
+CREATE_BUDGET = "create_budget"
+EDIT_BUDGET = "edit_budget"
+LIST_BUDGETS = "list_budgets"
 CREATE_FINANCIAL_GOAL = "create_financial_goal"
 LIST_FINANCIAL_GOALS_WITH_STATUS = "list_financial_goals_with_status"
 ADD_CATEGORY = "add_category"
@@ -23,6 +26,12 @@ QUERY_PATRIMONY = "query_patrimony"
 
 
 AGENT_SKILLS = [
+    AgentSkill(id=LIST_BUDGETS, name="List budgets", description="List budgets by period.",
+               tags=["finance", "budgets"], examples=["Llista els pressupostos"]),
+    AgentSkill(id=CREATE_BUDGET, name="Create budget", description="Create a period budget after confirmation.",
+               tags=["finance", "budgets"], examples=["Crea un pressupost per al gener"]),
+    AgentSkill(id=EDIT_BUDGET, name="Edit budget", description="Edit a budget by name or ID after confirmation.",
+               tags=["finance", "budgets"], examples=["Modifica l’estalvi del pressupost de gener"]),
     AgentSkill(
         id=CREATE_FINANCIAL_GOAL, name="Create financial goal",
         description="Draft a financial target and save it after explicit confirmation.",
