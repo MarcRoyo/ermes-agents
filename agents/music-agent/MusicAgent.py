@@ -15,6 +15,7 @@ from a2a.types import (
     AgentCapabilities,
     AgentCard,
     AgentSkill,
+    DataPart,
 )
 
 from a2a.server.agent_execution import AgentExecutor, RequestContext
@@ -82,54 +83,30 @@ class MusicAgent:
         elif message == "puja-volum":
             await self.set_volume(0.7)
         else:
-            self.logger.error("Unknown command")
-        return 'Hello World'
+            return "Acció desconeguda."
+        return "He enviat l’ordre al reproductor."
 
     def build_a2a_server(self) -> A2AStarletteApplication:
 
-        skill = AgentSkill(
-            id='music_player',
-            name='Plays music',
-            description='Plays a music file',
-            tags=['music'],
-            examples=['play music', 'play a song'],
-        )
-
-        extended_skill = AgentSkill(
-            id='super_music_player',
-            name='Returns a SUPER Play music',
-            description='A more enthusiastic music player, only for authenticated users.',
-            tags=['music', 'super', 'extended'],
-            examples=['super hi', 'give me a super music experience'],
-        )
-
-        # This will be the public-facing agent card
+        skills = [
+            AgentSkill(id="posa-musica", name="Play music", description="Start music playback.",
+                       tags=["music"], examples=["Posa música"]),
+            AgentSkill(id="para-musica", name="Stop music", description="Stop playback.",
+                       tags=["music"], examples=["Para la música"]),
+            AgentSkill(id="puja-volum", name="Raise volume", description="Increase music volume.",
+                       tags=["music"], examples=["Puja el volum"]),
+            AgentSkill(id="baixa-volum", name="Lower volume", description="Reduce music volume.",
+                       tags=["music"], examples=["Baixa el volum"]),
+        ]
         public_agent_card = AgentCard(
-            name='Music Agent',
-            description='Plays a music file',
-            url='http://localhost:9999/',
-            version='1.0.0',
-            default_input_modes=['text'],
-            default_output_modes=['text'],
-            capabilities=AgentCapabilities(streaming=True),
-            skills=[skill],  # Only the basic skill for the public card
-            supports_authenticated_extended_card=True,
-        )
-
-        # This will be the authenticated extended agent card
-        # It includes the additional 'extended_skill'
-        specific_extended_agent_card = public_agent_card.model_copy(
-            update={
-                'name': 'Music Agent - Extended Edition',  # Different name for clarity
-                'description': 'The full-featured music agent for authenticated users.',
-                'version': '1.0.1',  # Could even be a different version
-                # Capabilities and other fields like url, default_input_modes, default_output_modes,
-                # supports_authenticated_extended_card are inherited from public_agent_card unless specified here.
-                'skills': [
-                    skill,
-                    extended_skill,
-                ],  # Both skills for the extended card
-            }
+            name="Music Agent",
+            description="Music services",
+            url=os.getenv("MUSIC_AGENT_URL") or "http://localhost:9999/",
+            version="1.0.0",
+            default_input_modes=["text", "application/json"],
+            default_output_modes=["text"],
+            capabilities=AgentCapabilities(streaming=False),
+            skills=skills,
         )
 
         request_handler = DefaultRequestHandler(
@@ -140,7 +117,6 @@ class MusicAgent:
         server = A2AStarletteApplication(
             agent_card=public_agent_card,
             http_handler=request_handler,
-            extended_agent_card=specific_extended_agent_card,
         )
 
         return server
@@ -156,9 +132,9 @@ class MusicAgentExecutor(AgentExecutor):
         context: RequestContext,
         event_queue: EventQueue,
     ) -> None:
-        print(f"Context: {context}")
-        print(f"Message received: {context.message.parts[0].root.text}")
-        result = await self.agent.invoke(context.message.parts[0].root.text)
+        command = next((part.root.data.get("skill") for part in context.message.parts
+                        if isinstance(part.root, DataPart)), context.get_user_input())
+        result = await self.agent.invoke(command)
         await event_queue.enqueue_event(new_agent_text_message(result))
 
     async def cancel(

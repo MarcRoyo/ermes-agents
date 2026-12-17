@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import asyncio
 import logging
 import os
@@ -14,6 +16,7 @@ from a2a.types import (
     AgentCapabilities,
     AgentCard,
     AgentSkill,
+    DataPart,
 )
 
 from a2a.server.agent_execution import AgentExecutor, RequestContext
@@ -254,60 +257,57 @@ class ConfigAgent:
         self.logger.info("training initiated")
 
 
+    async def current_weather(self):
+        now = datetime.now(timezone.utc)
+        try:
+            async with self.mcp_client as client:
+                result = await client.call_tool("query_web_scrapping_data", {
+                    "start_time": (now - timedelta(days=1)).isoformat(),
+                    "end_time": now.isoformat(),
+                    "data_type": "temperature",
+                }, timeout=10)
+            rows = result.structured_content["data"]
+            if rows:
+                latest = max(rows, key=lambda row: row["capture_time"])
+                return f"Temperatura ({latest['data_key']}): {latest['data_value']} · {latest['capture_time']}"
+        except Exception:
+            self.logger.exception("Weather query failed")
+        return "No hi ha dades meteorològiques disponibles."
+
     async def invoke(self, message: str) -> str:
         if message == "indexa":
             await self.start_new_indexing()
-        elif message == "train":
+            return "He iniciat la indexació."
+        if message == "train":
             await self.start_new_training()
-        else:
-            self.logger.info("Unknown command")
-        return 'Hello World'
+            return "He iniciat l’entrenament."
+        if message == "get_time":
+            return datetime.now(ZoneInfo("Europe/Madrid")).strftime("Ara són les %H:%M del %d/%m/%Y.")
+        if message == "get_weather":
+            return await self.current_weather()
+        return "Acció desconeguda."
 
     def build_a2a_server(self) -> A2AStarletteApplication:
 
-        skill = AgentSkill(
-            id='configurator',
-            name='configures the framework',
-            description='Configures the framework',
-            tags=['config'],
-            examples=['configure', 'index database'],
-        )
-
-        extended_skill = AgentSkill(
-            id='super_configurator',
-            name='SUPER configurator of the framework',
-            description='A more enthusiastic configurator, only for authenticated users.',
-            tags=['config', 'super', 'extended'],
-            examples=['super config', 'super index database'],
-        )
-
-        # This will be the public-facing agent card
+        skills = [
+            AgentSkill(id="indexa", name="Indexar dades", description="Rebuild the intent index.",
+                       tags=["config", "requires:confirmation"], examples=["Indexa les dades"]),
+            AgentSkill(id="train", name="Entrenar el model", description="Start model training.",
+                       tags=["config", "requires:confirmation"], examples=["Entrena el model"]),
+            AgentSkill(id="get_time", name="Hora local", description="Current date and time in Madrid.",
+                       tags=["time"], examples=["Quina hora és?"]),
+            AgentSkill(id="get_weather", name="Temps actual", description="Latest temperature reading.",
+                       tags=["weather"], examples=["Quin temps fa?"]),
+        ]
         public_agent_card = AgentCard(
-            name='Config Agent',
-            description='configures the framework',
-            url='http://localhost:9998/',
-            version='1.0.0',
-            default_input_modes=['text'],
-            default_output_modes=['text'],
-            capabilities=AgentCapabilities(streaming=True),
-            skills=[skill],  # Only the basic skill for the public card
-            supports_authenticated_extended_card=True,
-        )
-
-        # This will be the authenticated extended agent card
-        # It includes the additional 'extended_skill'
-        specific_extended_agent_card = public_agent_card.model_copy(
-            update={
-                'name': 'Config Agent - Extended Edition',  # Different name for clarity
-                'description': 'The full-featured config agent for authenticated users.',
-                'version': '1.0.1',  # Could even be a different version
-                # Capabilities and other fields like url, default_input_modes, default_output_modes,
-                # supports_authenticated_extended_card are inherited from public_agent_card unless specified here.
-                'skills': [
-                    skill,
-                    extended_skill,
-                ],  # Both skills for the extended card
-            }
+            name="Config Agent",
+            description="Config services",
+            url=os.getenv("CONFIG_AGENT_URL") or "http://localhost:9998/",
+            version="1.0.0",
+            default_input_modes=["text", "application/json"],
+            default_output_modes=["text"],
+            capabilities=AgentCapabilities(streaming=False),
+            skills=skills,
         )
 
         request_handler = DefaultRequestHandler(
@@ -318,7 +318,6 @@ class ConfigAgent:
         server = A2AStarletteApplication(
             agent_card=public_agent_card,
             http_handler=request_handler,
-            extended_agent_card=specific_extended_agent_card,
         )
 
         return server
@@ -334,9 +333,9 @@ class ConfigAgentExecutor(AgentExecutor):
         context: RequestContext,
         event_queue: EventQueue,
     ) -> None:
-        print(f"Context: {context}")
-        print(f"Message received: {context.message.parts[0].root.text}")
-        result = await self.agent.invoke(context.message.parts[0].root.text)
+        command = next((part.root.data.get("skill") for part in context.message.parts
+                        if isinstance(part.root, DataPart)), context.get_user_input())
+        result = await self.agent.invoke(command)
         await event_queue.enqueue_event(new_agent_text_message(result))
 
     async def cancel(

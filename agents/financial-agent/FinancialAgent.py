@@ -512,6 +512,10 @@ class FinancialAgentExecutor(AgentExecutor):
                     result, table = await asyncio.to_thread(self.agent.query_patrimony, view)
                     await self.enqueue_result(event_queue, result, table)
                     return
+                if skill == LIST_ACCOUNTING_ENTRIES:
+                    result, table = await asyncio.to_thread(self.agent.list_accounting_entries)
+                    await self.enqueue_result(event_queue, result, table)
+                    return
                 if skill == LIST_CATEGORIES:
                     result, table = await asyncio.to_thread(self.agent.list_categories)
                     await self.enqueue_result(event_queue, result, table)
