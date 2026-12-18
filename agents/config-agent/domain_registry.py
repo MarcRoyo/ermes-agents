@@ -27,17 +27,12 @@ def load_domains(directory: Path) -> list[dict]:
     if not paths:
         raise ValueError(f"No domain definitions in {directory}")
     domains = {}
-    owners = {}
     for path in paths:
         domain = Domain.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
         if domain.id != path.stem or domain.id in domains:
             raise ValueError(f"Domain ID must be unique and match filename: {path.name}")
-        if domain.enabled:
-            for intent in domain.intents:
-                key = intent.casefold()
-                if key in owners:
-                    raise ValueError(f"Duplicate intent {intent} in {owners[key]} and {path.name}")
-                owners[key] = path.name
+        if len(set(map(str.casefold, domain.intents))) != len(domain.intents):
+            raise ValueError(f"Duplicate intent in {path.name}")
         domains[domain.id] = domain.model_dump()
     return list(domains.values())
 

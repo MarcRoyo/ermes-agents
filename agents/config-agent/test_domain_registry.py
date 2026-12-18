@@ -26,9 +26,13 @@ class DomainRegistryTests(unittest.TestCase):
             self.write("financial", "enabled: false")
             self.assertIn(b'"enabled":false', domains_endpoint(None).body)
 
-    def test_reject_ambiguous_intent(self):
+    def test_same_intent_in_multiple_domains(self):
         self.write("financial")
         self.write("other")
+        self.assertEqual(len(load_domains(self.root)), 2)
+
+    def test_reject_duplicate_in_one_domain(self):
+        self.write("financial", "intents: [finances, FINANCES]")
         with self.assertRaises(ValueError):
             load_domains(self.root)
 
