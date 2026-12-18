@@ -244,15 +244,13 @@ class FinancialAgent:
         self, question: str, *, record_id: str | None = None,
     ) -> tuple[str, dict | None]:
         sql = journal_list_sql(question)
-        if record_id is not None:
+        # An exact list request contains no ID, even if the planner supplied one.
+        if sql is None and record_id is not None:
             try:
                 identifier = UUID(record_id)
             except (ValueError, TypeError, AttributeError):
-                # A planner placeholder must not block an explicit list request.
-                if sql is None:
-                    return "Supply a valid journal entry record ID.", None
-            else:
-                sql = f"SELECT * FROM journal_entries WHERE record_id = '{identifier}'"
+                return "Supply a valid journal entry record ID.", None
+            sql = f"SELECT * FROM journal_entries WHERE record_id = '{identifier}'"
         if sql is None:
             model_url = os.getenv("LLAMA_BASE_URL")
             if not model_url:

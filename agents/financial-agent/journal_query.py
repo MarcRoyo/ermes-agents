@@ -14,7 +14,7 @@ CATALAN_MONTHS = (
 )
 JOURNAL_LIST = (
     r"(?:digues|mostra(?:['’]m)?|llista|em (?:pots|podries) (?:dir|mostrar|llistar)) "
-    r"(?:tots )?els (?:meus )?assentaments (?:comptables|contables)"
+    r"(?:tots )?els (?:meus )?assentaments(?: comptables| contables)?"
 )
 MONTHLY_JOURNAL_LIST = re.compile(
     JOURNAL_LIST + r" "

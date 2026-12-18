@@ -36,3 +36,18 @@ class JournalTests(unittest.TestCase):
         identifier = str(uuid4())
         FinancialAgent().query_journal_entries("Mostra el registre", record_id=identifier)
         select.assert_called_once_with(f"SELECT * FROM journal_entries WHERE record_id = '{identifier}'")
+
+    @patch("journal_query.local_date")
+    def test_equivalent_december_requests(self, today, select, render, generate):
+        today.return_value.year = 2026
+        for question in (
+            "em podries llistar els meus assentaments de desembre?",
+            "em podries dir els meus assentaments contables de desembre?",
+            "digues els assentaments contables de desembre",
+        ):
+            select.reset_mock()
+            FinancialAgent().query_journal_entries(question, record_id=str(uuid4()))
+            select.assert_called_once_with(
+                "SELECT * FROM journal_entries WHERE operation_date >= DATE '2026-12-01' "
+                "AND operation_date < DATE '2027-01-01'"
+            )

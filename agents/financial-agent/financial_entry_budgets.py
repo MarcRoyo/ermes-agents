@@ -1,4 +1,5 @@
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -12,12 +13,28 @@ FIELDS = {"name", "period_start", "period_end", "currency", "expected_income", "
 
 
 def extract_budget(text, fields, editing):
+    if not editing and re.fullmatch(
+        r"(?:(?:vull|voldria) )?(?:crear?|fer) (?:un )?(?:nou )?pressupost(?: nou)?",
+        command_text(text),
+    ):
+        return {}
+    rename = re.fullmatch(
+        r"""(?:el (?:nou )?pressupost |el nom )?(?:s['’]ha de dir|es dirà|ha de ser|posa-li de nom) """
+        r"""["«“]?([^"«»“”]+?)["»”]?[.!]?""", text.strip(), re.IGNORECASE,
+    )
+    if rename and (not editing or fields):
+        return {"name": rename.group(1).strip()}
+    dates = re.fullmatch(r"(?:del? )?(\d{4}-\d{2}-\d{2}) (?:al? |fins al? |- )?(\d{4}-\d{2}-\d{2})", command_text(text))
+    if dates:
+        return dict(zip(("period_start", "period_end"), dates.groups()))
+
     instructions = f"""Extract only explicit budget changes as a JSON object. Today: {local_date()}.
 Editing: {editing}. Current values: {fields}. Allowed keys: {sorted(FIELDS)}.
 When editing, use reference for the existing exact name or UUID and name only for a rename.
 Use YYYY-MM-DD for both inclusive period boundaries, expanding named months or years.
 Use decimal strings without grouping, currency codes and status from {STATUSES}.
-Use null only to explicitly clear a field. Never invent amounts, identifiers or commands."""
+Use null only to explicitly clear a field. Never infer a name from a generic request or use today as a default period.
+Never invent amounts, identifiers or commands."""
     raw = complete_question(text, os.environ["LLAMA_BASE_URL"], instructions, max_tokens=400)
     changes = decode_extraction(raw.strip())
     if changes.keys() - FIELDS - ({"reference"} if editing else set()) or any(

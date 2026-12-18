@@ -54,3 +54,22 @@ class BudgetTests(unittest.TestCase):
         self.assertIsNotNone(saved["approved_at"])
         with self.assertRaises(ValueError):
             save_budget(self.root, self.fields, saved["budget_id"], original["updated_at"].isoformat())
+
+    @patch("financial_entry_budgets.complete_question", side_effect=AssertionError("Unexpected LLM"))
+    def test_create_and_rename_before_confirmation(self, model):
+        from financial_entry_budgets import budget_turn
+
+        message, update = budget_turn(self.root, "vull crear un nou pressupost", None, False)
+        self.assertIn("Quin nom", message)
+        self.assertEqual(update["draft"], {"fields": {}})
+        rename = """el nou pressupost s'ha de dir "extraescolars gener" """
+        message, update = budget_turn(self.root, rename, update["draft"], False)
+        self.assertIn("dates", message)
+        self.assertEqual(update["draft"]["fields"], {"name": "extraescolars gener"})
+        message, update = budget_turn(self.root, "del 2027-01-01 al 2027-01-31", update["draft"], False)
+        self.assertTrue(update["draft"]["ready"])
+        message, update = budget_turn(self.root, 'el nom ha de ser "activitats"', update["draft"], False)
+        self.assertIn("«activitats» · 2027-01-01 – 2027-01-31", message)
+        self.assertIsNone(list_budgets(self.root)[1])
+        budget_turn(self.root, "confirma", update["draft"], False)
+        self.assertEqual(find_budget(self.root, "activitats")["name"], "activitats")
