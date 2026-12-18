@@ -13,8 +13,7 @@ import uvicorn
 from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.apps import A2AStarletteApplication
 from a2a.server.events import EventQueue
-from a2a.server.request_handlers import DefaultRequestHandler
-from a2a.server.tasks import InMemoryTaskStore
+from budget_tasks import BudgetTasks, FinancialHandler
 from a2a.types import AgentCapabilities, AgentCard, AgentExtension, DataPart, Part
 from a2a.utils import new_agent_text_message
 from deltalake.exceptions import DeltaError
@@ -426,6 +425,7 @@ class FinancialAgent:
         return rows, None
 
     def build_a2a_server(self) -> A2AStarletteApplication:
+        tasks = BudgetTasks(Path(os.environ["ERMES_FINANCIAL_DATA_ROOT"]))
         card = AgentCard(
             name="Financial Agent",
             description="Reads accounting entries, manages categories, and imports bank statement attachments.",
@@ -435,23 +435,31 @@ class FinancialAgent:
             default_output_modes=["text"],
             capabilities=AgentCapabilities(streaming=False, extensions=[
                 AgentExtension(uri="urn:ermes:skills:v1", params=SKILL_METADATA),
+                AgentExtension(uri="urn:ermes:interaction:v1", params={"skills": {
+                    CREATE_BUDGET: {"mode": "multi_turn", "supports_resume": True,
+                                    "supports_cancel": True, "supports_modification": True},
+                }}),
             ]),
             skills=AGENT_SKILLS,
         )
         return A2AStarletteApplication(
             agent_card=card,
-            http_handler=DefaultRequestHandler(
-                agent_executor=FinancialAgentExecutor(self),
-                task_store=InMemoryTaskStore(),
+            http_handler=FinancialHandler(
+                agent_executor=FinancialAgentExecutor(self, tasks),
+                task_store=tasks,
             ),
         )
 
 
 class FinancialAgentExecutor(AgentExecutor):
-    def __init__(self, agent: FinancialAgent):
+    def __init__(self, agent: FinancialAgent, tasks: BudgetTasks):
+        self.tasks = tasks
         self.agent = agent
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
+        if context.current_task:
+            await self.budget_input(context, event_queue)
+            return
         attachment_handlers = {
             READ_ATTACHED_FILE: self.agent.read_attached_file,
             IMPORT_ATTACHED_FILE: self.agent.import_attached_file,
@@ -469,7 +477,10 @@ class FinancialAgentExecutor(AgentExecutor):
                     result, update = await asyncio.to_thread(edit_turn, context.get_user_input(), draft)
                     await self.enqueue_result(event_queue, result, update)
                     return
-                if skill in (CREATE_BUDGET, EDIT_BUDGET, LIST_BUDGETS):
+                if skill == CREATE_BUDGET:
+                    await self.budget_input(context, event_queue)
+                    return
+                if skill in (EDIT_BUDGET, LIST_BUDGETS):
                     try:
                         root = Path(os.environ["ERMES_FINANCIAL_DATA_ROOT"])
                         if skill == LIST_BUDGETS:
@@ -618,8 +629,21 @@ class FinancialAgentExecutor(AgentExecutor):
             message.parts.append(Part(root=DataPart(data=table)))
         await event_queue.enqueue_event(message)
 
+    async def budget_input(self, context: RequestContext, event_queue: EventQueue):
+        message = context.message
+        task = await asyncio.to_thread(
+            self.tasks.turn, context.task_id, context.context_id, message.message_id,
+            context.get_user_input(), (message.metadata or {}).get("ermes.interaction_id"),
+            initial=context.current_task is None,
+        )
+        await event_queue.enqueue_event(task)
+
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
-        raise NotImplementedError("Financial agent requests do not support cancellation.")
+        task = await asyncio.to_thread(
+            self.tasks.turn, context.task_id, context.context_id,
+            "cancel:" + context.task_id, "", None, cancel=True,
+        )
+        await event_queue.enqueue_event(task)
 
 
 if __name__ == "__main__":

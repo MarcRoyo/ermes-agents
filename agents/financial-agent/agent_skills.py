@@ -30,7 +30,7 @@ AGENT_SKILLS = [
     AgentSkill(id=LIST_BUDGETS, name="List budgets", description="List planned budgets (pressupostos) by period.",
                tags=["finance", "budgets"], examples=["Llista els pressupostos"]),
     AgentSkill(id=CREATE_BUDGET, name="Create budget", description="Create a period budget after confirmation.",
-               tags=["finance", "budgets"], examples=["Crea un pressupost per al gener"]),
+               tags=["finance", "budgets"], examples=["Vull crear un nou pressupost", "Crear un presupuesto", "Create a budget"]),
     AgentSkill(id=EDIT_BUDGET, name="Edit budget", description="Edit a budget by name or ID after confirmation.",
                tags=["finance", "budgets"], examples=["Modifica l’estalvi del pressupost de gener"]),
     AgentSkill(
@@ -203,7 +203,9 @@ def _contract(skill):
     if "requires:selection" in skill.tags:
         conditions.append({"id": "selection", "description": "A journal selection is available"})
     outputs = [{"name": "response", "type": "common.text.v1"}]
-    if draft:
+    if skill.id == CREATE_BUDGET:
+        outputs.append({"name": "task", "type": "a2a.task.v1"})
+    elif draft:
         outputs.append({"name": "draft", "type": "financial.draft.v1"})
     elif not write and skill.id != READ_ATTACHED_FILE:
         outputs.append({"name": "table", "type": "common.table.v1"})

@@ -4,3 +4,5 @@ xlrd==2.0.2
 deltalake==1.2.1
 pyarrow==22.0.0
 mcp==1.22.0
+opentelemetry-sdk>=1.40,<2
+opentelemetry-exporter-otlp-proto-http>=1.40,<2

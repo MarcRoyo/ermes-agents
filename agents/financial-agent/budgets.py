@@ -26,9 +26,14 @@ BUDGET_SCHEMA = pa.schema([
 ])
 
 
+def missing_budget_fields(fields: dict) -> list[str]:
+    return [key for key in ("name", "period_start", "period_end")
+            if not isinstance(fields.get(key), str) or not fields[key].strip()]
+
+
 def prepare_budget(fields: dict) -> dict:
     name = fields.get("name")
-    if not isinstance(name, str) or not name.strip():
+    if "name" in missing_budget_fields(fields):
         raise ValueError("Quin nom vols donar al pressupost?")
     try:
         start = date.fromisoformat(fields.get("period_start"))
