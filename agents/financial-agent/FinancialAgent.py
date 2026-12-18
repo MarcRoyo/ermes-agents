@@ -34,6 +34,7 @@ from data_selection_client import (
     select_data,
 )
 from agent_skills import (
+    PATRIMONY_VIEWS,
     AGENT_SKILLS,
     SKILL_METADATA,
     ACCOUNTING_COMMANDS,
@@ -509,7 +510,7 @@ class FinancialAgentExecutor(AgentExecutor):
                     return
                 if skill == QUERY_PATRIMONY:
                     view = part.root.data.get("view")
-                    if view not in ("assets", "liabilities", "brokerage", "managed", "institutions"):
+                    if view not in PATRIMONY_VIEWS:
                         await self.enqueue_result(event_queue, "Indica una consulta de patrimoni vàlida.")
                         return
                     result, table = await asyncio.to_thread(self.agent.query_patrimony, view)

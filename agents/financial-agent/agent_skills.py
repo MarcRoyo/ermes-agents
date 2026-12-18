@@ -23,6 +23,7 @@ ACCOUNTING_TITLE = "Journal entries"
 EDIT_FINANCIAL_RECORD = "edit_financial_record"
 FINANCIAL_ENTRY = "financial_entry"
 QUERY_PATRIMONY = "query_patrimony"
+PATRIMONY_VIEWS = ("assets", "liabilities", "brokerage", "managed", "institutions")
 
 
 AGENT_SKILLS = [
@@ -147,30 +148,35 @@ AGENT_SKILLS = [
     AgentSkill(
         id=QUERY_PATRIMONY,
         name="Query patrimony",
-        description="List holdings. Supply view: assets, liabilities, brokerage, managed or institutions.",
+        description="List holdings by group, including managed investment accounts.",
         tags=["finance"],
         examples=["Llista les meves carteres gestionades", "Llista les meves institucions"],
     ),
 ]
 
 
-def _input(name, kind, description, required=True):
-    return {"name": name, "type": kind, "description": description, "required": required}
+def _input(name, kind, description, required=True, **constraints):
+    return {"name": name, "type": kind, "description": description, "required": required, **constraints}
 
 
 _RECORD = _input("record_id", "common.uuid.v1", "Journal entry UUID")
 _CATEGORY = _input("category", "financial.category_reference.v1", "Category name or ID")
 _INPUTS = {
-    QUERY_BANK_ACCOUNTS: [_input("filters", "financial.account_filters.v1", "Exact matches", False)],
+    QUERY_BANK_ACCOUNTS: [_input("filters", "financial.account_filters.v1", "Exact matches", False, json_type="object")],
     QUERY_JOURNAL_ENTRIES: [{**_RECORD, "required": False}],
-    QUERY_PATRIMONY: [_input("view", "financial.patrimony_view.v1", "Holdings group")],
+    QUERY_PATRIMONY: [_input(
+        "view", "financial.patrimony_view.v1",
+        "managed = carteres gestionades, brokerage = comptes de valors, assets = actius, "
+        "liabilities = passius, institutions = entitats financeres",
+        enum=list(PATRIMONY_VIEWS),
+    )],
     ADD_CATEGORY: [
         _input("name", "common.string.v1", "Category name"),
         _input("type", "financial.category_type.v1", "INCOME or EXPENSE"),
         _input("parent_id", "common.uuid.v1", "Parent category", False),
         _input("description", "common.string.v1", "Category description", False),
-        _input("is_active", "common.boolean.v1", "Active flag", False),
-        _input("sort_order", "common.integer.v1", "Display order", False),
+        _input("is_active", "common.boolean.v1", "Active flag", False, json_type="boolean"),
+        _input("sort_order", "common.integer.v1", "Display order", False, json_type="integer"),
     ],
     ASSIGN_JOURNAL_CATEGORY: [_CATEGORY],
     ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID: [_RECORD, _CATEGORY],
