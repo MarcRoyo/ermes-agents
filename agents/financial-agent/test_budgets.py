@@ -73,3 +73,22 @@ class BudgetTests(unittest.TestCase):
         self.assertIsNone(list_budgets(self.root)[1])
         budget_turn(self.root, "confirma", update["draft"], False)
         self.assertEqual(find_budget(self.root, "activitats")["name"], "activitats")
+
+    @patch("financial_entry_budgets.complete_question", side_effect=AssertionError("Unexpected LLM"))
+    def test_rename_existing_budget(self, model):
+        from financial_entry_budgets import budget_turn
+
+        old = "extraescolars-gener-2027"
+        save_budget(self.root, dict(self.fields, name=old, currency="EUR"), self.key)
+        original = find_budget(self.root, old)
+        for text in (
+            "vull modificar el pressupost 'extraescolars-gener-2027' perque es digui 'gener-2027'",
+            'vull modificar el pressupost "extraescolars-gener-2027" perquè es digui "gener-2027"',
+        ):
+            preview, update = budget_turn(self.root, text, None, True)
+            self.assertIn("«gener-2027»", preview)
+            self.assertEqual(find_budget(self.root, old), original)
+        budget_turn(self.root, "confirma", update["draft"], True)
+        renamed = find_budget(self.root, "gener-2027")
+        for field in ("budget_id", "period_start", "period_end", "currency"):
+            self.assertEqual(renamed[field], original[field])

@@ -13,6 +13,20 @@ FIELDS = {"name", "period_start", "period_end", "currency", "expected_income", "
 
 
 def extract_budget(text, fields, editing):
+    if editing:
+        # Keep punctuation and month names inside quoted budget names verbatim.
+        quoted = r"""(?:"[^"]+"|'[^']+'|«[^»]+»|“[^”]+”|‘[^’]+’)"""
+        named_edit = re.fullmatch(
+            rf"(?:(?:vull|voldria) )?(?:modificar?|editar?) el pressupost ({quoted})"
+            rf"(?: (?:perqu[èe] es digui|per dir-se|i anomenar-lo) ({quoted}))?[.!?]?",
+            text.strip(), re.IGNORECASE,
+        )
+        if named_edit:
+            reference, name = named_edit.groups()
+            changes = {"reference": reference[1:-1].strip()}
+            if name:
+                changes["name"] = name[1:-1].strip()
+            return changes
     if not editing and re.fullmatch(
         r"(?:(?:vull|voldria) )?(?:crear?|fer) (?:un )?(?:nou )?pressupost(?: nou)?",
         command_text(text),
