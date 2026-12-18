@@ -64,7 +64,7 @@ from financial_entry_goals import goal_turn
 from financial_goals import list_goals
 from financial_entry import ENTRY_KINDS, edit_turn, entry_turn
 from journal_entries import InvalidMovement, import_statements, new_import, parse_statement
-from journal_query import category_distribution_sql, category_totals_sql, generate_sql, local_date
+from journal_query import category_distribution_sql, category_totals_sql, generate_sql, journal_list_sql, local_date
 from xls_markdown import MarkdownLimitExceeded, markdown_cell, table_row, xls_to_markdown
 
 PORT = 9997
@@ -243,13 +243,17 @@ class FinancialAgent:
     def query_journal_entries(
         self, question: str, *, record_id: str | None = None,
     ) -> tuple[str, dict | None]:
+        sql = journal_list_sql(question)
         if record_id is not None:
             try:
                 identifier = UUID(record_id)
             except (ValueError, TypeError, AttributeError):
-                return "Supply a valid journal entry record ID.", None
-            sql = f"SELECT * FROM journal_entries WHERE record_id = '{identifier}'"
-        else:
+                # A planner placeholder must not block an explicit list request.
+                if sql is None:
+                    return "Supply a valid journal entry record ID.", None
+            else:
+                sql = f"SELECT * FROM journal_entries WHERE record_id = '{identifier}'"
+        if sql is None:
             model_url = os.getenv("LLAMA_BASE_URL")
             if not model_url:
                 return "Journal queries are unavailable.", None

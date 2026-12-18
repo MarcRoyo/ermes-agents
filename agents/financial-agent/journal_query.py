@@ -12,8 +12,12 @@ CATALAN_MONTHS = (
     "gener", "febrer", "març", "abril", "maig", "juny",
     "juliol", "agost", "setembre", "octubre", "novembre", "desembre",
 )
+JOURNAL_LIST = (
+    r"(?:digues|mostra(?:['’]m)?|llista|em (?:pots|podries) (?:dir|mostrar|llistar)) "
+    r"(?:tots )?els (?:meus )?assentaments (?:comptables|contables)"
+)
 MONTHLY_JOURNAL_LIST = re.compile(
-    r"(?:digues|mostra(?:['’]m)?|llista) (?:tots )?els assentaments (?:comptables|contables) "
+    JOURNAL_LIST + r" "
     r"(?:de |del |que hagin passat durant (?:el )?|d['’])"
     rf"({'|'.join(CATALAN_MONTHS)})(?: (?:de |del )?([0-9]{{4}}))?[.!?]?",
     re.IGNORECASE,
@@ -46,10 +50,17 @@ def monthly_journal_sql(question: str) -> str | None:
     )
 
 
+def journal_list_sql(question: str) -> str | None:
+    # Full matches only: never drop a user-supplied filter or record identifier.
+    if re.fullmatch(JOURNAL_LIST + r"[.!?]?", " ".join(question.split()), re.IGNORECASE):
+        return "SELECT * FROM journal_entries"
+    return monthly_journal_sql(question)
+
+
 def generate_sql(question: str, base_url: str) -> str:
-    monthly_sql = monthly_journal_sql(question)
-    if monthly_sql is not None:
-        return monthly_sql
+    list_sql = journal_list_sql(question)
+    if list_sql is not None:
+        return list_sql
 
     today = local_date()
     schema = ", ".join(f"{field.name} {field.type}" for field in JOURNAL_SCHEMA)
