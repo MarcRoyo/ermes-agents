@@ -8,7 +8,7 @@ CREATE_FINANCIAL_GOAL = "create_financial_goal"
 LIST_FINANCIAL_GOALS_WITH_STATUS = "list_financial_goals_with_status"
 ADD_CATEGORY = "add_category"
 AUTO_CATEGORIZE_JOURNAL_ENTRIES = "auto_categorize_journal_entries"
-ASSIGN_JOURNAL_CATEGORY = "assign_journal_category"
+ASSIGN_JOURNAL_CATEGORY_BY_SELECTION = "assign_journal_category_by_selection"
 ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID = "assign_journal_category_by_record_id"
 LIST_CATEGORIES = "list_categories"
 CATEGORY_LIST_COMMANDS = {LIST_CATEGORIES, "list categories"}
@@ -99,16 +99,18 @@ AGENT_SKILLS = [
         examples=["List categories", "Llista les categories"],
     ),
     AgentSkill(
-        id=ASSIGN_JOURNAL_CATEGORY,
+        id=ASSIGN_JOURNAL_CATEGORY_BY_SELECTION,
         name="Assign a category to selected journal entries",
-        description="Assigns an existing category to a saved selection. Supply category (name or ID).",
+        description="Use only when the user refers to a previous selection. Assign the category to all selected rows.",
         tags=["requires:selection", "accounting", "finance", "categories"],
-        examples=["Assign category Groceries to the previous selection"],
+        examples=["Assign category Groceries to the previous selection",
+                  "Canvia la categoria dels assentaments seleccionats a Transport"],
     ),
     AgentSkill(
         id=ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID,
         name="Assign a category to a journal entry by record ID",
-        description="Change one journal entry's category. Copy the UUID into record_id and the category name or ID into category.",
+        description=("Use for an explicit journal entry UUID even when a selection exists. "
+                     "Copy the UUID into record_id and the category name or ID into category."),
         examples=[
             "Canvia l'assentament <uuid> a la categoria <category>",
             "Assigna la categoria <category> a l'assentament <uuid>",
@@ -183,13 +185,15 @@ _INPUTS = {
         _input("is_active", "common.boolean.v1", "Active flag", False, json_type="boolean"),
         _input("sort_order", "common.integer.v1", "Display order", False, json_type="integer"),
     ],
-    ASSIGN_JOURNAL_CATEGORY: [_CATEGORY],
+    ASSIGN_JOURNAL_CATEGORY_BY_SELECTION: [_CATEGORY],
     ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID: [dict(field, verbatim=True) for field in (_RECORD, _CATEGORY)],
 }
 _DRAFTS = {CREATE_BUDGET, EDIT_BUDGET, CREATE_FINANCIAL_GOAL, FINANCIAL_ENTRY, EDIT_FINANCIAL_RECORD}
 _WRITES = _DRAFTS | {ADD_CATEGORY, IMPORT_ATTACHED_FILE, AUTO_CATEGORIZE_JOURNAL_ENTRIES,
-                     ASSIGN_JOURNAL_CATEGORY, ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID}
+                     ASSIGN_JOURNAL_CATEGORY_BY_SELECTION, ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID}
 _EXCLUSIONS = {
+    ASSIGN_JOURNAL_CATEGORY_BY_SELECTION: ["A journal entry identified by record UUID"],
+    ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID: ["Applying a category to a previous selection"],
     CREATE_BUDGET: ["Changing an existing budget", "Executing bank transactions"],
     EDIT_BUDGET: ["Creating a new budget"],
     LIST_BUDGETS: ["Bank account listings", "Changing budget data"],

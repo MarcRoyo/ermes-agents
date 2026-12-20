@@ -27,7 +27,7 @@ from data_selection_client import (
     DataSelection,
     DataSelectionError,
     DataSelectionTableMissing,
-    assign_journal_category,
+    assign_journal_category_by_selection,
     assign_journal_category_by_record_id,
     auto_categorize_journal_entries,
     select_data,
@@ -42,7 +42,7 @@ from agent_skills import (
     CREATE_BUDGET, EDIT_BUDGET, LIST_BUDGETS,
     CREATE_FINANCIAL_GOAL,
     LIST_FINANCIAL_GOALS_WITH_STATUS,
-    ASSIGN_JOURNAL_CATEGORY,
+    ASSIGN_JOURNAL_CATEGORY_BY_SELECTION,
     ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID,
     AUTO_CATEGORIZE_JOURNAL_ENTRIES,
     CATEGORY_LIST_COMMANDS,
@@ -89,13 +89,34 @@ class JournalSelectionRequest(BaseModel):
     selection_id: UUID
 
 
-class AssignJournalCategoryRequest(JournalSelectionRequest):
+class AssignJournalSelectionCategoryRequest(JournalSelectionRequest):
     category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class AssignJournalRecordCategoryRequest(BaseModel):
     record_id: UUID
     category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+def explicit_entry_edit(message: str, category: str | None) -> dict | None:
+    """Recover a misrouted single-entry edit. Never apply ambiguous IDs to a selection."""
+    ids = re.findall(r"\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b", message, re.I)
+    if not ids:
+        return None
+    if not isinstance(category, str) or not category.strip():
+        raise ValueError("Missing category")
+    if len(ids) == 1 and ids[0].lower() == category.lower():
+        if re.search(rf"\b(?:assentament|journal entry|asiento)\s+{ids[0]}\b", message, re.I):
+            raise ValueError("Entry UUID used as category")
+        return None
+    if len(ids) > 1 and not (len(ids) == 2 and ids[1].lower() == category.lower()):
+        raise ValueError("Ambiguous journal entries")
+    if not re.fullmatch(
+        rf"\s*(?:canvia l['’]assentament|cambia el asiento|set the category of journal entry)"
+        rf"\s+{ids[0]}\s+(?:a la categor[ií]a|to)\s+{re.escape(category)}[.?!]?\s*", message, re.I,
+    ):
+        raise ValueError("Unverified entry edit")
+    return {"record_id": ids[0], "category": category}
 
 
 class ReadAttachmentRequest(BaseModel):
@@ -209,9 +230,9 @@ class FinancialAgent:
 
         return f"Added category with ID `{category_id}`."
 
-    def assign_journal_category(self, request: AssignJournalCategoryRequest) -> str:
+    def assign_journal_category_by_selection(self, request: AssignJournalSelectionCategoryRequest) -> str:
         try:
-            assignment = assign_journal_category(str(request.selection_id), request.category)
+            assignment = assign_journal_category_by_selection(str(request.selection_id), request.category)
         except DataSelectionError as exc:
             return str(exc)
         label = "entry" if assignment.updated_rows == 1 else "entries"
@@ -558,22 +579,33 @@ class FinancialAgentExecutor(AgentExecutor):
                         result = await asyncio.to_thread(self.agent.auto_categorize_journal_entries, request)
                     await self.enqueue_result(event_queue, result)
                     return
+                if skill == ASSIGN_JOURNAL_CATEGORY_BY_SELECTION:
+                    try:
+                        edit = explicit_entry_edit(context.get_user_input(), part.root.data.get("category"))
+                    except ValueError:
+                        await self.enqueue_result(event_queue, "Indica un únic assentament i la categoria.")
+                        return
+                    if edit:
+                        record_data = edit
+                        skill = ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID
+                elif skill == ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID:
+                    record_data = part.root.data
                 if skill == ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID:
                     try:
-                        request = AssignJournalRecordCategoryRequest.model_validate(part.root.data)
+                        request = AssignJournalRecordCategoryRequest.model_validate(record_data)
                     except ValidationError:
                         result = "Indica un UUID d’assentament vàlid i el nom o ID d’una categoria."
                     else:
                         result = await asyncio.to_thread(self.agent.assign_journal_category_by_record_id, request)
                     await self.enqueue_result(event_queue, result)
                     return
-                if skill == ASSIGN_JOURNAL_CATEGORY:
+                if skill == ASSIGN_JOURNAL_CATEGORY_BY_SELECTION:
                     try:
-                        request = AssignJournalCategoryRequest.model_validate(part.root.data)
+                        request = AssignJournalSelectionCategoryRequest.model_validate(part.root.data)
                     except ValidationError:
                         result = "Supply a valid selection ID and an existing category name or ID."
                     else:
-                        result = await asyncio.to_thread(self.agent.assign_journal_category, request)
+                        result = await asyncio.to_thread(self.agent.assign_journal_category_by_selection, request)
                     await self.enqueue_result(event_queue, result)
                     return
                 if skill == QUERY_BANK_ACCOUNTS:

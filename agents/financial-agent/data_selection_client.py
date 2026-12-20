@@ -94,9 +94,9 @@ async def _call_data_tool(url: str, tool: str, arguments: dict) -> dict:
     return result.structuredContent or {}
 
 
-def assign_journal_category(selection_id: str, category: str) -> CategoryAssignment:
+def assign_journal_category_by_selection(selection_id: str, category: str) -> CategoryAssignment:
     return update_journal_categories(
-        "assign_journal_category", {"selection_id": selection_id, "category": category}, CategoryAssignment,
+        "assign_journal_category_by_selection", {"selection_id": selection_id, "category": category}, CategoryAssignment,
     )
 
 
