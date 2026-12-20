@@ -66,6 +66,11 @@ from journal_entries import InvalidMovement, import_statements, new_import, pars
 from journal_query import category_distribution_sql, category_totals_sql, generate_sql, journal_list_sql, local_date
 from xls_markdown import MarkdownLimitExceeded, markdown_cell, table_row, xls_to_markdown
 
+CATEGORY_GROUPING = re.compile(
+    r"\b(?:agrupats?|agrupades?|grups?|totals?|recompte|distribuci[óo]|grouped|counts?|agrupados?|agrupadas?)"
+    r"\s+(?:per|by|por)\s+categor(?:ia|ía|y|ies|ias|ías)\b", re.I,
+)
+
 PORT = 9997
 MAX_MARKDOWN_BYTES = 256 * 1024
 MAX_XLS_BYTES = 25 * 1024 * 1024
@@ -550,6 +555,11 @@ class FinancialAgentExecutor(AgentExecutor):
                     result, table = await asyncio.to_thread(self.agent.query_patrimony, view)
                     await self.enqueue_result(event_queue, result, table)
                     return
+                # A grouped report must never apply category rules to the saved rows.
+                if skill in (AUTO_CATEGORIZE_JOURNAL_ENTRIES, ASSIGN_JOURNAL_CATEGORY_BY_SELECTION,
+                             LIST_ACCOUNTING_ENTRIES, QUERY_JOURNAL_ENTRIES):
+                    if CATEGORY_GROUPING.search(context.get_user_input()):
+                        skill = JOURNAL_CATEGORY_DISTRIBUTION
                 if skill == LIST_ACCOUNTING_ENTRIES:
                     result, table = await asyncio.to_thread(self.agent.list_accounting_entries)
                     await self.enqueue_result(event_queue, result, table)
@@ -626,6 +636,11 @@ class FinancialAgentExecutor(AgentExecutor):
                     await self.enqueue_result(event_queue, result, table)
                     return
                 if skill == JOURNAL_CATEGORY_DISTRIBUTION:
+                    if not part.root.data.get("selection_id") and re.search(
+                        r"\b(?:selecci[óo]n?|selection)\b", context.get_user_input(), re.I,
+                    ):
+                        await self.enqueue_result(event_queue, "Torna a seleccionar els assentaments abans d’agrupar-los.")
+                        return
                     result, table = await asyncio.to_thread(
                         self.agent.journal_category_distribution, context.get_user_input(),
                         selection_id=part.root.data.get("selection_id"),

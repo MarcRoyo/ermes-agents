@@ -92,3 +92,54 @@ class CategoryRoutingTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(str(bulk.call_args.args[0].selection_id), selection)
                 else:
                     bulk.assert_not_called()
+
+    async def test_grouped_selection_is_read_only_even_with_auto_categorization_plan(self):
+        import sqlite3
+        from contextlib import closing
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, Mock
+        from FinancialAgent import DataPart, FinancialAgentExecutor, Part
+
+        message = "mostra els assentaments contables de la ultima selecció agrupats per categoria"
+        selection = str(uuid4())
+        data = {"skill": "auto_categorize_journal_entries", "selection_id": selection}
+        part = Part(root=DataPart(data=data))
+        context = SimpleNamespace(current_task=None, message=SimpleNamespace(parts=[part]),
+                                  get_user_input=lambda: message)
+        executor = FinancialAgentExecutor(FinancialAgent(), Mock())
+        executor.enqueue_result = AsyncMock()
+        queue = Mock()
+        with (
+            patch("FinancialAgent.asyncio.to_thread", side_effect=lambda fn, *a, **kw: fn(*a, **kw)),
+            patch("FinancialAgent.auto_categorize_journal_entries") as write,
+            patch("FinancialAgent.select_data") as select,
+            patch("FinancialAgent.render_table", return_value=("report", {"selection_id": "result"})),
+        ):
+            await executor.execute(context, queue)
+            write.assert_not_called()
+            select.assert_called_once()
+            self.assertEqual(select.call_args.kwargs, {"selection_id": selection})
+            executor.enqueue_result.assert_awaited_once_with(queue, "report", {})
+            with closing(sqlite3.connect(":memory:")) as db:
+                db.execute("CREATE TABLE journal_entries(category_name, amount, currency)")
+                db.executemany("INSERT INTO journal_entries VALUES (?, ?, ?)", [
+                    ("Transport", -12, "EUR"), ("Transport", 2, "EUR"),
+                    ("Transport", -5, "USD"), ("Food", -7, "EUR"),
+                ])
+                self.assertCountEqual(db.execute(select.call_args.args[0]).fetchall(), [
+                    ("Transport", 2, -10, "EUR"), ("Transport", 1, -5, "USD"), ("Food", 1, -7, "EUR"),
+                ])
+
+            # A missing selection must not silently expand the report to the whole journal.
+            part.root.data.pop("selection_id")
+            executor.enqueue_result.reset_mock()
+            await executor.execute(context, queue)
+            executor.enqueue_result.assert_awaited_once()
+            self.assertIn("seleccionar", executor.enqueue_result.await_args.args[1])
+            select.assert_called_once()
+            write.assert_not_called()
+
+            part.root.data.update(data, selection_id=selection)
+            context.get_user_input = lambda: "Aplica les regles per categoritzar automàticament la selecció"
+            await executor.execute(context, queue)
+            write.assert_called_once_with(selection)

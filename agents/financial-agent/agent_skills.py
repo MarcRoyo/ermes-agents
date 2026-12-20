@@ -121,19 +121,22 @@ AGENT_SKILLS = [
     AgentSkill(
         id=AUTO_CATEGORIZE_JOURNAL_ENTRIES,
         name="Automatically categorize selected journal entries",
-        description="Applies published deterministic category rules to a saved journal selection.",
+        description="Write only when explicitly asked to automatically assign categories using rules to selected entries.",
         tags=["requires:selection", "accounting", "finance", "categories"],
-        examples=["Categoritza automàticament els assentaments comptables de l’última selecció"],
+        examples=["Aplica les regles per categoritzar automàticament els assentaments seleccionats"],
     ),
     AgentSkill(
         id=JOURNAL_CATEGORY_DISTRIBUTION,
-        name="Journal entries by category",
+        name="Show journal entry counts and totals grouped by category",
         description=(
-            "Shows journal entry counts and total amounts by category and currency. "
+            "Read-only report. Group existing entries by category and currency with counts and summed amounts. "
+            "Set use_selection=true for the previous selection (última selecció). "
             "Optionally filters by operation date; defaults to all dates."
         ),
         tags=["accepts:selection", "accounting", "finance", "categories"],
         examples=[
+            "mostra els assentaments contables de la ultima selecció agrupats per categoria",
+            "Quants assentaments hi ha a cada categoria i quin import sumen?",
             "Digues quina distribució d'assentaments comptables tinc per categoria aquest novembre",
             "Quina distribució d'assentaments comptables per categoria he tingut del 16 al 23 de novembre?",
         ],
@@ -192,6 +195,8 @@ _DRAFTS = {CREATE_BUDGET, EDIT_BUDGET, CREATE_FINANCIAL_GOAL, FINANCIAL_ENTRY, E
 _WRITES = _DRAFTS | {ADD_CATEGORY, IMPORT_ATTACHED_FILE, AUTO_CATEGORIZE_JOURNAL_ENTRIES,
                      ASSIGN_JOURNAL_CATEGORY_BY_SELECTION, ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID}
 _EXCLUSIONS = {
+    AUTO_CATEGORIZE_JOURNAL_ENTRIES: ["Grouping, listing, counting or totaling entries by category"],
+    JOURNAL_CATEGORY_DISTRIBUTION: ["Assigning categories or applying categorization rules"],
     ASSIGN_JOURNAL_CATEGORY_BY_SELECTION: ["A journal entry identified by record UUID"],
     ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID: ["Applying a category to a previous selection"],
     CREATE_BUDGET: ["Changing an existing budget", "Executing bank transactions"],
