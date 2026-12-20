@@ -46,8 +46,8 @@ AGENT_SKILLS = [
     AgentSkill(
         id=LIST_ACCOUNTING_ENTRIES,
         name="List accounting entries",
-        description="Lists imported journal entries from the Delta table.",
-        tags=["accounting", "finance"],
+        description="List all imported journal entries without filters or grouping.",
+        tags=["accepts:recent-results", "accounting", "finance"],
         examples=[LIST_ACCOUNTING_ENTRIES, "list accounting entries"],
     ),
     AgentSkill(
@@ -67,8 +67,8 @@ AGENT_SKILLS = [
     AgentSkill(
         id=QUERY_JOURNAL_ENTRIES,
         name="Query journal entries",
-        description="Filters or summarizes imported journal entries using a read-only SQL query. Optional record_id (UUID).",
-        tags=["accounting", "finance", "sql"],
+        description="Filter journal entries by date, amount or record UUID. For counts and sums by category use the category report.",
+        tags=["accepts:recent-results", "accounting", "finance", "sql"],
         examples=["Llista els assentaments comptables de novembre"],
     ),
     AgentSkill(
@@ -102,7 +102,7 @@ AGENT_SKILLS = [
         id=ASSIGN_JOURNAL_CATEGORY_BY_SELECTION,
         name="Assign a category to selected journal entries",
         description="Use only when the user refers to a previous selection. Assign the category to all selected rows.",
-        tags=["requires:selection", "accounting", "finance", "categories"],
+        tags=["accepts:recent-results", "requires:selection", "accounting", "finance", "categories"],
         examples=["Assign category Groceries to the previous selection",
                   "Canvia la categoria dels assentaments seleccionats a Transport"],
     ),
@@ -122,7 +122,7 @@ AGENT_SKILLS = [
         id=AUTO_CATEGORIZE_JOURNAL_ENTRIES,
         name="Automatically categorize selected journal entries",
         description="Write only when explicitly asked to automatically assign categories using rules to selected entries.",
-        tags=["requires:selection", "accounting", "finance", "categories"],
+        tags=["accepts:recent-results", "requires:selection", "accounting", "finance", "categories"],
         examples=["Aplica les regles per categoritzar automàticament els assentaments seleccionats"],
     ),
     AgentSkill(
@@ -130,12 +130,14 @@ AGENT_SKILLS = [
         name="Show journal entry counts and totals grouped by category",
         description=(
             "Read-only report. Group existing entries by category and currency with counts and summed amounts. "
-            "Set use_selection=true for the previous selection (última selecció). "
+            "Report on selected entries or a new date range. "
             "Optionally filters by operation date; defaults to all dates."
         ),
-        tags=["accepts:selection", "accounting", "finance", "categories"],
+        tags=["accepts:recent-results", "accounting", "finance", "categories"],
         examples=[
             "mostra els assentaments contables de la ultima selecció agrupats per categoria",
+            "Agrupa'ls per categoria",
+            "Agrupa els assentaments de gener per categoria",
             "Quants assentaments hi ha a cada categoria i quin import sumen?",
             "Digues quina distribució d'assentaments comptables tinc per categoria aquest novembre",
             "Quina distribució d'assentaments comptables per categoria he tingut del 16 al 23 de novembre?",
@@ -203,6 +205,7 @@ _EXCLUSIONS = {
     EDIT_BUDGET: ["Creating a new budget"],
     LIST_BUDGETS: ["Bank account listings", "Changing budget data"],
     READ_ATTACHED_FILE: ["Importing movements"],
+    QUERY_JOURNAL_ENTRIES: ["Grouping by category", "Changing categories"],
     LIST_ACCOUNTING_ENTRIES: ["Filtered or summarized queries"],
     EDIT_FINANCIAL_RECORD: ["Journal entries and category assignments"],
     FINANCIAL_ENTRY: ["Editing an existing record", "Creating budgets or goals"],

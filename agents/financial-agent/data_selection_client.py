@@ -23,6 +23,8 @@ class SelectionMetadata(BaseModel):
 
 
 class DataSelection(SelectionMetadata):
+    result_kind: str | None = None
+    source_truncated: bool = False
     columns: list[str]
     rows: list[list[str | None]]
     truncated: bool

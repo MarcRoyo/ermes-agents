@@ -64,12 +64,9 @@ from financial_goals import list_goals
 from financial_entry import ENTRY_KINDS, edit_turn, entry_turn
 from journal_entries import InvalidMovement, import_statements, new_import, parse_statement
 from journal_query import category_distribution_sql, category_totals_sql, generate_sql, journal_list_sql, local_date
+from selection_resolver import CONSUMERS, GROUP, SelectionError, resolve
 from xls_markdown import MarkdownLimitExceeded, markdown_cell, table_row, xls_to_markdown
 
-CATEGORY_GROUPING = re.compile(
-    r"\b(?:agrupats?|agrupades?|grups?|totals?|recompte|distribuci[óo]|grouped|counts?|agrupados?|agrupadas?)"
-    r"\s+(?:per|by|por)\s+categor(?:ia|ía|y|ies|ias|ías)\b", re.I,
-)
 
 PORT = 9997
 MAX_MARKDOWN_BYTES = 256 * 1024
@@ -114,6 +111,8 @@ def explicit_entry_edit(message: str, category: str | None) -> dict | None:
         if re.search(rf"\b(?:assentament|journal entry|asiento)\s+{ids[0]}\b", message, re.I):
             raise ValueError("Entry UUID used as category")
         return None
+    if category not in message:
+        raise ValueError("Category must be copied verbatim")
     if len(ids) > 1 and not (len(ids) == 2 and ids[1].lower() == category.lower()):
         raise ValueError("Ambiguous journal entries")
     if not re.fullmatch(
@@ -148,6 +147,8 @@ def render_table(selection: DataSelection, title: str | None = None) -> tuple[st
         "columns": columns,
         "rows": rows,
         "selection_id": selection.id,
+        "result_kind": selection.result_kind,
+        "source_truncated": selection.source_truncated,
         "truncated": selection.truncated,
     }
 
@@ -266,7 +267,7 @@ class FinancialAgent:
         return response
 
     def query_journal_entries(
-        self, question: str, *, record_id: str | None = None,
+        self, question: str, *, record_id: str | None = None, selection_id: str | None = None,
     ) -> tuple[str, dict | None]:
         sql = journal_list_sql(question)
         # An exact list request contains no ID, even if the planner supplied one.
@@ -290,10 +291,12 @@ class FinancialAgent:
                 return "Could not translate the question into SQL.", None
 
         try:
-            selection = select_data(sql)
+            selection = select_data(sql, selection_id=selection_id) if selection_id else select_data(sql)
         except DataSelectionTableMissing:
             return "There are no entries in `journal_entries` yet.", None
         except DataSelectionError:
+            if selection_id:
+                return "Torna a seleccionar els assentaments comptables.", None
             return (
                 "Could not run a supported journal query. Try specifying the dates, filters, or totals you want.",
                 None,
@@ -310,7 +313,6 @@ class FinancialAgent:
             except DataSelectionError:
                 return "Torna a seleccionar els assentaments comptables abans d’agrupar-los.", None
             text, table = render_table(selection, "Journal entries by category")
-            table.pop("selection_id")
             return (text if selection.rows else "No matching journal entries."), table
 
         model_url = os.getenv("LLAMA_BASE_URL")
@@ -320,12 +322,9 @@ class FinancialAgent:
             sql = category_distribution_sql(question, model_url)
         except (OSError, ValueError, KeyError, IndexError, TypeError):
             return "Could not determine the date range. Try specifying the dates explicitly.", None
-        text, table = self.list_selection(
+        return self.list_selection(
             sql, "Journal entries by category", "No matching journal entries.",
         )
-        if table is not None:
-            table.pop("selection_id")
-        return text, table
 
     def read_attached_file(self, request: ReadAttachmentRequest) -> str:
         root = os.getenv("ERMES_ATTACHMENT_ROOT")
@@ -555,12 +554,32 @@ class FinancialAgentExecutor(AgentExecutor):
                     result, table = await asyncio.to_thread(self.agent.query_patrimony, view)
                     await self.enqueue_result(event_queue, result, table)
                     return
-                # A grouped report must never apply category rules to the saved rows.
-                if skill in (AUTO_CATEGORIZE_JOURNAL_ENTRIES, ASSIGN_JOURNAL_CATEGORY_BY_SELECTION,
-                             LIST_ACCOUNTING_ENTRIES, QUERY_JOURNAL_ENTRIES):
-                    if CATEGORY_GROUPING.search(context.get_user_input()):
-                        skill = JOURNAL_CATEGORY_DISTRIBUTION
-                if skill == LIST_ACCOUNTING_ENTRIES:
+                if not isinstance(skill, str):
+                    continue
+                data = part.root.data
+                if skill in CONSUMERS and GROUP.search(context.get_user_input()):
+                    skill = JOURNAL_CATEGORY_DISTRIBUTION
+                if skill == ASSIGN_JOURNAL_CATEGORY_BY_SELECTION:
+                    try:
+                        edit = explicit_entry_edit(context.get_user_input(), data.get("category"))
+                    except ValueError:
+                        await self.enqueue_result(event_queue, "Indica un únic assentament i la categoria.")
+                        return
+                    if edit:
+                        data = edit
+                        skill = ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID
+
+                # Resolve only after the actual operation is known.
+                ref = None
+                if skill in CONSUMERS:
+                    try:
+                        ref = resolve(skill, context.get_user_input(), data)
+                    except SelectionError as exc:
+                        await self.enqueue_result(event_queue, str(exc))
+                        return
+                    if ref:
+                        data = {**data, "selection_id": str(ref.handle)}
+                if skill == LIST_ACCOUNTING_ENTRIES and ref is None:
                     result, table = await asyncio.to_thread(self.agent.list_accounting_entries)
                     await self.enqueue_result(event_queue, result, table)
                     return
@@ -582,27 +601,16 @@ class FinancialAgentExecutor(AgentExecutor):
                     return
                 if skill == AUTO_CATEGORIZE_JOURNAL_ENTRIES:
                     try:
-                        request = JournalSelectionRequest.model_validate(part.root.data)
+                        request = JournalSelectionRequest.model_validate(data)
                     except ValidationError:
                         result = "Supply a valid journal selection ID."
                     else:
                         result = await asyncio.to_thread(self.agent.auto_categorize_journal_entries, request)
                     await self.enqueue_result(event_queue, result)
                     return
-                if skill == ASSIGN_JOURNAL_CATEGORY_BY_SELECTION:
-                    try:
-                        edit = explicit_entry_edit(context.get_user_input(), part.root.data.get("category"))
-                    except ValueError:
-                        await self.enqueue_result(event_queue, "Indica un únic assentament i la categoria.")
-                        return
-                    if edit:
-                        record_data = edit
-                        skill = ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID
-                elif skill == ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID:
-                    record_data = part.root.data
                 if skill == ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID:
                     try:
-                        request = AssignJournalRecordCategoryRequest.model_validate(record_data)
+                        request = AssignJournalRecordCategoryRequest.model_validate(data)
                     except ValidationError:
                         result = "Indica un UUID d’assentament vàlid i el nom o ID d’una categoria."
                     else:
@@ -611,7 +619,7 @@ class FinancialAgentExecutor(AgentExecutor):
                     return
                 if skill == ASSIGN_JOURNAL_CATEGORY_BY_SELECTION:
                     try:
-                        request = AssignJournalSelectionCategoryRequest.model_validate(part.root.data)
+                        request = AssignJournalSelectionCategoryRequest.model_validate(data)
                     except ValidationError:
                         result = "Supply a valid selection ID and an existing category name or ID."
                     else:
@@ -627,27 +635,23 @@ class FinancialAgentExecutor(AgentExecutor):
                     result, table = await asyncio.to_thread(self.agent.query_bank_accounts, filters)
                     await self.enqueue_result(event_queue, result, table)
                     return
-                if skill == QUERY_JOURNAL_ENTRIES:
+                if skill in (LIST_ACCOUNTING_ENTRIES, QUERY_JOURNAL_ENTRIES, JOURNAL_CATEGORY_DISTRIBUTION):
+                    query = self.agent.journal_category_distribution
+                    kwargs = {}
+                    if skill != JOURNAL_CATEGORY_DISTRIBUTION:
+                        query = self.agent.query_journal_entries
+                        kwargs["record_id"] = data.get("record_id")
                     result, table = await asyncio.to_thread(
-                        self.agent.query_journal_entries,
-                        context.get_user_input(),
-                        record_id=part.root.data.get("record_id"),
+                        query, context.get_user_input(), selection_id=str(ref.handle) if ref else None, **kwargs,
                     )
+                    # The router renders titled tables instead of the accompanying text.
+                    if table is not None and (table.get("source_truncated") or (ref and ref.truncated)):
+                        notice = "Resultat parcial. Només inclou els assentaments retinguts de la selecció."
+                        table["title"] = f"{table.get('title') or ''} {notice}".strip()
+                        result = f"{notice}\n{result}"
                     await self.enqueue_result(event_queue, result, table)
                     return
-                if skill == JOURNAL_CATEGORY_DISTRIBUTION:
-                    if not part.root.data.get("selection_id") and re.search(
-                        r"\b(?:selecci[óo]n?|selection)\b", context.get_user_input(), re.I,
-                    ):
-                        await self.enqueue_result(event_queue, "Torna a seleccionar els assentaments abans d’agrupar-los.")
-                        return
-                    result, table = await asyncio.to_thread(
-                        self.agent.journal_category_distribution, context.get_user_input(),
-                        selection_id=part.root.data.get("selection_id"),
-                    )
-                    await self.enqueue_result(event_queue, result, table)
-                    return
-                if not isinstance(skill, str) or skill not in attachment_handlers:
+                if skill not in attachment_handlers:
                     continue
                 try:
                     request = ReadAttachmentRequest.model_validate(part.root.data)

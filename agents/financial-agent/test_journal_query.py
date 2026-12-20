@@ -119,7 +119,7 @@ class CategoryRoutingTests(unittest.IsolatedAsyncioTestCase):
             write.assert_not_called()
             select.assert_called_once()
             self.assertEqual(select.call_args.kwargs, {"selection_id": selection})
-            executor.enqueue_result.assert_awaited_once_with(queue, "report", {})
+            executor.enqueue_result.assert_awaited_once_with(queue, "report", {"selection_id": "result"})
             with closing(sqlite3.connect(":memory:")) as db:
                 db.execute("CREATE TABLE journal_entries(category_name, amount, currency)")
                 db.executemany("INSERT INTO journal_entries VALUES (?, ?, ?)", [
