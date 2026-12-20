@@ -108,7 +108,12 @@ AGENT_SKILLS = [
     AgentSkill(
         id=ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID,
         name="Assign a category to a journal entry by record ID",
-        description="Assign a single entry. Supply record_id (UUID) and category (name or ID).",
+        description="Change one journal entry's category. Copy the UUID into record_id and the category name or ID into category.",
+        examples=[
+            "Canvia l'assentament <uuid> a la categoria <category>",
+            "Assigna la categoria <category> a l'assentament <uuid>",
+            "Set the category of journal entry <uuid> to <category>",
+        ],
         tags=["accounting", "finance", "categories"],
     ),
     AgentSkill(
@@ -179,7 +184,7 @@ _INPUTS = {
         _input("sort_order", "common.integer.v1", "Display order", False, json_type="integer"),
     ],
     ASSIGN_JOURNAL_CATEGORY: [_CATEGORY],
-    ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID: [_RECORD, _CATEGORY],
+    ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID: [dict(field, verbatim=True) for field in (_RECORD, _CATEGORY)],
 }
 _DRAFTS = {CREATE_BUDGET, EDIT_BUDGET, CREATE_FINANCIAL_GOAL, FINANCIAL_ENTRY, EDIT_FINANCIAL_RECORD}
 _WRITES = _DRAFTS | {ADD_CATEGORY, IMPORT_ATTACHED_FILE, AUTO_CATEGORIZE_JOURNAL_ENTRIES,
@@ -190,6 +195,7 @@ _EXCLUSIONS = {
     LIST_BUDGETS: ["Bank account listings", "Changing budget data"],
     READ_ATTACHED_FILE: ["Importing movements"],
     LIST_ACCOUNTING_ENTRIES: ["Filtered or summarized queries"],
+    EDIT_FINANCIAL_RECORD: ["Journal entries and category assignments"],
     FINANCIAL_ENTRY: ["Editing an existing record", "Creating budgets or goals"],
 }
 
