@@ -352,3 +352,19 @@ parent UUID. An import fails if an existing extension for that parent has differ
 values. Submit each new investment account with its matching subtype in the same
 import. If an import is interrupted between Delta commits, the next import
 resumes it using the original generated IDs.
+
+## Multilingual skill discovery
+
+Define each skill on its owning agent's public A2A card. Use a unique ID per
+provider, a precise description distinguishing reads from changes, and natural
+Catalan, Spanish and English examples. Include alternate terminology and
+placeholders such as `<uuid>`. Avoid real customer data and evaluation prompts.
+Describe public inputs, enum values, exclusions, confirmation and effects in
+the matching `urn:ermes:skills:v1` extension. Keep internal arguments private.
+
+The orchestrator builds an in-memory word index when it discovers the card.
+Only the closest example reaches the Planner. No parallel intent examples
+or Milvus rebuild are required. Refresh discovery after changing a card.
+The agent still validates permissions, resolves selections and owns its tasks.
+Config Agent retains its explicit legacy index and training jobs. Their Milvus
+client and encoder are initialized on use.

@@ -26,7 +26,8 @@ from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.events import EventQueue
 from a2a.utils import new_agent_text_message
 
-from pymilvus import MilvusClient, DataType, model
+from functools import cached_property
+from pymilvus import MilvusClient, DataType
 import json
 
 
@@ -41,12 +42,19 @@ class ConfigAgent:
             args=(self.jobs_list, self.stop_playing_event),
             daemon=True)
         self.jobs_manager_thread.start()
-        self.milvus_client = MilvusClient("http://milvus-standalone:19530")
-        self.embedding_fn = model.DefaultEmbeddingFunction()
         self.schema = None
         self.index_params = None
         self.logger = logger
         asyncio.run(self.initialize_agent())
+
+    @cached_property
+    def milvus_client(self):
+        return MilvusClient("http://milvus-standalone:19530")
+
+    @cached_property
+    def embedding_fn(self):
+        from pymilvus import model
+        return model.DefaultEmbeddingFunction()
 
     async def initialize_agent(self):
         self.logger.info("initializing agent")
@@ -291,13 +299,47 @@ class ConfigAgent:
 
         skills = [
             AgentSkill(id="indexa", name="Indexar dades", description="Rebuild the intent index.",
-                       tags=["config", "requires:confirmation"], examples=["Indexa les dades"]),
+                tags=["config", "requires:confirmation"],
+                examples=[
+                    "Indexa les dades",
+                    "Refés l'índex",
+                    "Reconstruye el índice de intenciones",
+                    "Rebuild the index",
+                ],
+            ),
             AgentSkill(id="train", name="Entrenar el model", description="Start model training.",
-                       tags=["config", "requires:confirmation"], examples=["Entrena el model"]),
+                tags=["config", "requires:confirmation"],
+                examples=[
+                    "Entrena el model",
+                    "Inicia l'entrenament",
+                    "Entrena el modelo",
+                    "Train the model",
+                ],
+            ),
             AgentSkill(id="get_time", name="Hora local", description="Current date and time in Madrid.",
-                       tags=["time"], examples=["Quina hora és?"]),
+                tags=["time"],
+                examples=[
+                    "Quina hora és?",
+                    "Digues l'hora de Madrid",
+                    "Dime la hora local",
+                    "Tell me the local time",
+                    "Quin dia és avui?",
+                    "¿Qué fecha es hoy en Madrid?",
+                    "What time is it in Madrid?",
+                ],
+            ),
             AgentSkill(id="get_weather", name="Temps actual", description="Latest temperature reading.",
-                       tags=["weather"], examples=["Quin temps fa?"]),
+                tags=["weather"],
+                examples=[
+                    "Quin temps fa?",
+                    "Indica la temperatura actual",
+                    "Dime la temperatura",
+                    "What is the temperature now?",
+                    "Quants graus fa?",
+                    "¿Qué tiempo hace ahora?",
+                    "How warm is it outside?",
+                ],
+            ),
         ]
         domains = {
             "get_time": "time",
