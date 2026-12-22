@@ -23,6 +23,22 @@ class SelectionTests(unittest.IsolatedAsyncioTestCase):
             await executor.execute(context, Mock())
         return executor.enqueue_result.await_args.args[1:]
 
+    async def test_offer_is_standalone_read(self):
+        for rows in ([], [["entry"]]):
+            result = {"selection_id": str(uuid4()), "rows": rows}
+            with patch.object(FinancialAgent, "query_journal_entries", return_value=("ok", result)):
+                _, table = await self.dispatch("Llista els assentaments", [], "query_journal_entries")
+            offers = table.get("urn:ermes:offers:v1", [])
+            self.assertEqual(len(offers), len(rows))
+            if offers:
+                offer, = offers
+                self.assertEqual(offer["result_ref"], result["selection_id"])
+                self.assertEqual(offer["policy"], "read")
+                self.assertEqual(offer["skill"], "list_categories")
+                with patch.object(FinancialAgent, "list_categories", return_value=("ok", None)) as read:
+                    await self.dispatch(offer["label"], [], offer["skill"])
+                    read.assert_called_once_with()
+
     async def test_report_and_redirect_use_matching_snapshot(self):
         journal = reference()
         bank = reference("query_bank_accounts", "table")

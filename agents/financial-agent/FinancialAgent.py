@@ -644,6 +644,15 @@ class FinancialAgentExecutor(AgentExecutor):
                     result, table = await asyncio.to_thread(
                         query, context.get_user_input(), selection_id=str(ref.handle) if ref else None, **kwargs,
                     )
+                    if skill == QUERY_JOURNAL_ENTRIES and table and table.get("rows") and table.get("selection_id"):
+                        # This reads the entire category catalog, never a filtered selection.
+                        table["urn:ermes:offers:v1"] = [{
+                            "version": 1, "locale": "ca", "label": "Llista totes les categories",
+                            "agent": "financial", "skill": LIST_CATEGORIES, "arguments": {}, "requires": [],
+                            "result_ref": str(table["selection_id"]), "contract_version": "1.0.0",
+                            "policy": "read", "confirmation": False, "ttl_s": 60,
+                            "invalidate_on": ["turn", "result", "contract"],
+                        }]
                     # The router renders titled tables instead of the accompanying text.
                     if table is not None and (table.get("source_truncated") or (ref and ref.truncated)):
                         notice = "Resultat parcial. Només inclou els assentaments retinguts de la selecció."
