@@ -1,4 +1,6 @@
 from pathlib import Path
+from urllib.request import urlopen
+from http.client import HTTPException
 from domain_registry import domains_endpoint
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -282,7 +284,17 @@ class ConfigAgent:
             self.logger.exception("Weather query failed")
         return "No hi ha dades meteorològiques disponibles."
 
+    @staticmethod
+    def semantic_ready():
+        try:
+            with urlopen("http://milvus-standalone:9091/healthz", timeout=2) as response:
+                return response.status == 200
+        except (OSError, HTTPException):
+            return False
+
     async def invoke(self, message: str) -> str:
+        if message in ("indexa", "train") and not await asyncio.to_thread(self.semantic_ready):
+            return "Milvus no està disponible. No s’ha iniciat la tasca. Executa task semantic:up a ermes-stack."
         if message == "indexa":
             await self.start_new_indexing()
             return "He iniciat la indexació."
