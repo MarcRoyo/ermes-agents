@@ -24,6 +24,7 @@ from xlrd.compdoc import CompDocError
 from bank_account_query import BankAccountFilters
 from categories import CategoryRequest, ParentCategoryNotFound, add_category
 from data_selection_client import (
+    assign_journal_categories,
     assign_journal_category_subset,
     DataSelection,
     DataSelectionError,
@@ -96,6 +97,18 @@ class AssignJournalSelectionCategoryRequest(JournalSelectionRequest):
     category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
+class CategoryChange(BaseModel):
+    key: UUID
+    previous: str
+    value: UUID
+    label: str = Field(min_length=1, max_length=160)
+
+
+class WorkspaceChanges(BaseModel):
+    handle: UUID
+    changes: list[CategoryChange] = Field(min_length=1, max_length=200)
+
+
 class WorkspaceSubset(BaseModel):
     value: UUID
     handle: UUID
@@ -107,16 +120,13 @@ def journal_editor(table):
     if (table.get("result_kind") != "journal_rows" or not table.get("rows") or table.get("truncated")
             or table.get("source_truncated") or not {"record_id", "category_name", "category_id"} <= set(table.get("columns", []))):
         return None
-    columns = table["columns"]
-    if any(row[columns.index("category_id")] for row in table["rows"]):
-        return None
     try:
         choices = select_data("SELECT id, name FROM categories WHERE is_active = TRUE ORDER BY sort_order, name, id")
     except DataSelectionError:
         return None
     if not choices.rows or choices.truncated:
         return None
-    return dict(column="category_name", key="record_id", skill=ASSIGN_JOURNAL_CATEGORY_BY_SELECTION,
+    return dict(column="category_name", value_column="category_id", key="record_id", skill=ASSIGN_JOURNAL_CATEGORY_BY_SELECTION,
                 argument="category", choices=[dict(value=value, label=name) for value, name in choices.rows])
 
 
@@ -590,16 +600,28 @@ class FinancialAgentExecutor(AgentExecutor):
                 data = part.root.data
                 if skill == ASSIGN_JOURNAL_CATEGORY_BY_SELECTION and "workspace_subset" in data:
                     try:
-                        subset = WorkspaceSubset.model_validate(data["workspace_subset"])
+                        raw = data["workspace_subset"]
                         ref = resolve(skill, "selecció", data)
-                        if ref.handle != subset.handle or len(set(subset.keys)) != len(subset.keys):
-                            raise ValueError
-                        assignment = await asyncio.to_thread(
-                            assign_journal_category_subset, str(ref.handle), str(subset.value),
-                            list(map(str, subset.keys)), subset.label,
-                        )
-                        result = (f"Categoria «{assignment.category_name}» aplicada. "
-                                  f"Assentaments actualitzats: {assignment.updated_rows}.")
+                        if "changes" in raw:
+                            batch = WorkspaceChanges.model_validate(raw)
+                            if ref.handle != batch.handle or len({c.key for c in batch.changes}) != len(batch.changes):
+                                raise ValueError
+                            assignment = await asyncio.to_thread(
+                                assign_journal_categories, str(ref.handle),
+                                [c.model_dump(mode="json") for c in batch.changes],
+                            )
+                            counts = ", ".join(f"«{c.category_name}» ({c.updated_rows})" for c in assignment.categories)
+                            result = f"Assentaments actualitzats: {assignment.updated_rows}. {counts}."
+                        else:
+                            subset = WorkspaceSubset.model_validate(raw)
+                            if ref.handle != subset.handle or len(set(subset.keys)) != len(subset.keys):
+                                raise ValueError
+                            assignment = await asyncio.to_thread(
+                                assign_journal_category_subset, str(ref.handle), str(subset.value),
+                                list(map(str, subset.keys)), subset.label,
+                            )
+                            result = (f"Categoria «{assignment.category_name}» aplicada. "
+                                      f"Assentaments actualitzats: {assignment.updated_rows}.")
                     except (KeyError, TypeError, ValueError, SelectionError):
                         result = "Selecció no vàlida. Torna a consultar els assentaments."
                     except DataSelectionError as exc:

@@ -35,6 +35,17 @@ class CategoryAssignment(BaseModel):
     category_name: str
 
 
+class CategoryBatch(BaseModel):
+    updated_rows: int
+    categories: list[CategoryAssignment]
+
+
+def assign_journal_categories(selection_id: str, changes: list[dict]) -> CategoryBatch:
+    return update_journal_categories("assign_journal_categories", {
+        "selection_id": selection_id, "changes": changes,
+    }, CategoryBatch)
+
+
 class AutomaticCategoryAssignment(BaseModel):
     updated_rows: int
     already_categorized_rows: int
