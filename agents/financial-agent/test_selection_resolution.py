@@ -31,6 +31,10 @@ class SelectionTests(unittest.IsolatedAsyncioTestCase):
             offers = table.get("urn:ermes:offers:v1", [])
             self.assertEqual(len(offers), len(rows))
             if offers:
+                workspace = table["urn:ermes:workspace:v1"]
+                self.assertEqual(workspace["result_ref"], table["selection_id"])
+                self.assertEqual(workspace["components"][0]["value"], "1")
+                self.assertNotIn("rows", workspace)
                 offer, = offers
                 self.assertEqual(offer["result_ref"], result["selection_id"])
                 self.assertEqual(offer["policy"], "read")

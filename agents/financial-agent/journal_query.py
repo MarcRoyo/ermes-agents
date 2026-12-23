@@ -19,7 +19,7 @@ JOURNAL_LIST = (
 MONTHLY_JOURNAL_LIST = re.compile(
     JOURNAL_LIST + r" "
     r"(?:de |del |que hagin passat durant (?:el )?|d['’])"
-    rf"({'|'.join(CATALAN_MONTHS)})(?: (?:de |del )?([0-9]{{4}}))?[.!?]?",
+    rf"({'|'.join(CATALAN_MONTHS)})(?: (?:de |del )?([0-9]{{4}}))?( sense categoritzar)?[.!?]?",
     re.IGNORECASE,
 )
 
@@ -32,7 +32,7 @@ def monthly_journal_sql(question: str) -> str | None:
     match = MONTHLY_JOURNAL_LIST.fullmatch(" ".join(question.split()))
     if match is None:
         return None
-    month_name, year_text = match.groups()
+    month_name, year_text, uncategorized = match.groups()
     month = CATALAN_MONTHS.index(month_name.lower()) + 1
     year = int(year_text) if year_text else local_date().year
     if not 1 <= year <= 9999:
@@ -47,6 +47,7 @@ def monthly_journal_sql(question: str) -> str | None:
     return (
         "SELECT * FROM journal_entries "
         f"WHERE operation_date >= DATE '{start}' AND operation_date < DATE '{end}'"
+        + (" AND category_id IS NULL" if uncategorized else "")
     )
 
 

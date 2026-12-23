@@ -125,6 +125,8 @@ AGENT_SKILLS = [
         tags=["accepts:recent-results", "accounting", "finance", "sql"],
         examples=[
             "Llista els assentaments comptables de novembre",
+            "Digues els meus assentaments contables de desembre",
+            "Llista els assentaments comptables de desembre sense categoritzar",
             "Cerca moviments comptables de març",
             "Consultar los asientos contables del mes de abril",
             "Find journal entries recorded in June",

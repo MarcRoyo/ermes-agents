@@ -459,6 +459,12 @@ class FinancialAgent:
             default_input_modes=["text", "application/json"],
             default_output_modes=["text"],
             capabilities=AgentCapabilities(streaming=False, extensions=[
+                AgentExtension(uri="urn:ermes:activities:v1", params={"activities": [{
+                    "version": 1, "type": "financial.transactions", "locale": "ca",
+                    "label": "Gestió de moviments", "description": "Consulta els moviments del diari.",
+                    "skills": [QUERY_JOURNAL_ENTRIES, LIST_CATEGORIES],
+                    "workspaces": ["journal"], "icon": "table",
+                }]}),
                 AgentExtension(uri="urn:ermes:skills:v1", params=SKILL_METADATA),
                 AgentExtension(uri="urn:ermes:interaction:v1", params={"skills": {
                     CREATE_BUDGET: {"mode": "multi_turn", "supports_resume": True,
@@ -644,7 +650,18 @@ class FinancialAgentExecutor(AgentExecutor):
                     result, table = await asyncio.to_thread(
                         query, context.get_user_input(), selection_id=str(ref.handle) if ref else None, **kwargs,
                     )
-                    if skill == QUERY_JOURNAL_ENTRIES and table and table.get("rows") and table.get("selection_id"):
+                    if skill == QUERY_JOURNAL_ENTRIES and table and table.get("selection_id"):
+                        table["urn:ermes:workspace:v1"] = {
+                            "version": 1, "activity": "financial.transactions", "type": "journal", "scope": str(ref.handle) if ref else "ledger",
+                            "title": "Moviments del diari", "result_ref": str(table["selection_id"]),
+                            "partial": bool(table.get("truncated") or table.get("source_truncated") or (ref and ref.truncated)),
+                            "description": "Consulta parcial" if table.get("truncated") or table.get("source_truncated")
+                            or (ref and ref.truncated) else "Resultat de la consulta",
+                            "ttl_s": 60, "components": [
+                                {"type": "metric", "label": "Files visibles", "value": str(len(table["rows"]))},
+                                {"type": "table"}, {"type": "actions"},
+                            ],
+                        }
                         # This reads the entire category catalog, never a filtered selection.
                         table["urn:ermes:offers:v1"] = [{
                             "version": 1, "locale": "ca", "label": "Llista totes les categories",
@@ -652,7 +669,7 @@ class FinancialAgentExecutor(AgentExecutor):
                             "result_ref": str(table["selection_id"]), "contract_version": "1.0.0",
                             "policy": "read", "confirmation": False, "ttl_s": 60,
                             "invalidate_on": ["turn", "result", "contract"],
-                        }]
+                        }] if table.get("rows") else []
                     # The router renders titled tables instead of the accompanying text.
                     if table is not None and (table.get("source_truncated") or (ref and ref.truncated)):
                         notice = "Resultat parcial. Només inclou els assentaments retinguts de la selecció."
