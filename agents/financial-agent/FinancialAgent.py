@@ -41,7 +41,7 @@ from agent_skills import (
     ACCOUNTING_COMMANDS,
     ACCOUNTING_TITLE,
     ADD_CATEGORY,
-    CREATE_BUDGET, EDIT_BUDGET, LIST_BUDGETS,
+    CREATE_BUDGET, EDIT_BUDGET, LIST_BUDGETS, MONTHLY_OVERVIEW, MONTHLY_PLANNER,
     CREATE_FINANCIAL_GOAL,
     LIST_FINANCIAL_GOALS_WITH_STATUS,
     ASSIGN_JOURNAL_CATEGORY_BY_SELECTION,
@@ -59,6 +59,7 @@ from agent_skills import (
     QUERY_PATRIMONY,
     READ_ATTACHED_FILE,
 )
+import monthly
 from budgets import list_budgets
 from financial_entry_budgets import budget_turn
 from financial_entry_goals import goal_turn
@@ -495,6 +496,14 @@ class FinancialAgent:
             default_output_modes=["text"],
             capabilities=AgentCapabilities(streaming=False, extensions=[
                 AgentExtension(uri="urn:ermes:activities:v1", params={"activities": [{
+                    "version": 1, "type": "financial.budget_monitoring", "locale": "ca",
+                    "label": "Finances mensuals", "description": "Compara imports previstos i registrats.",
+                    "skills": [MONTHLY_OVERVIEW, QUERY_JOURNAL_ENTRIES], "workspaces": ["monthly_overview"],
+                }, {
+                    "version": 1, "type": "financial.budget_planning", "locale": "ca",
+                    "label": "Pressupost mensual", "description": "Planifica les despeses per categoria.",
+                    "skills": [MONTHLY_PLANNER, EDIT_BUDGET], "workspaces": ["monthly_plan"],
+                }, {
                     "version": 1, "type": "financial.transactions", "locale": "ca",
                     "label": "Gestió de moviments", "description": "Consulta els moviments del diari.",
                     "skills": [QUERY_JOURNAL_ENTRIES, LIST_CATEGORIES, ASSIGN_JOURNAL_CATEGORY_BY_SELECTION],
@@ -535,6 +544,30 @@ class FinancialAgentExecutor(AgentExecutor):
                 if not isinstance(part.root, DataPart):
                     continue
                 skill = part.root.data.get("skill")
+                form = part.root.data.get("workspace_form")
+                if form is not None:
+                    try:
+                        form = monthly.verify(form, skill)
+                    except (ValueError, KeyError, TypeError, OSError):
+                        await self.enqueue_result(event_queue, "Acció de l’espai no autoritzada.")
+                        return
+                if skill in (MONTHLY_OVERVIEW, MONTHLY_PLANNER) or (form and skill == EDIT_BUDGET):
+                    saved = None
+                    try:
+                        root = Path(os.environ["ERMES_FINANCIAL_DATA_ROOT"])
+                        if form:
+                            saved = await asyncio.to_thread(monthly.save_month, root, form)
+                        result, table = await asyncio.to_thread(
+                            monthly.report, root, form["period"] if form else context.get_user_input(),
+                            skill != MONTHLY_OVERVIEW, saved=saved,
+                        )
+                    except (DeltaError, OSError, KeyError, ValueError, TypeError) as exc:
+                        result = str(exc) if isinstance(exc, ValueError) else "Revisa l’estat del pressupost."
+                        if saved:
+                            result = f"Esborrany desat · {saved[0]}. No s’ha pogut actualitzar la vista."
+                        table = None
+                    await self.enqueue_result(event_queue, result, table)
+                    return
                 if skill == EDIT_FINANCIAL_RECORD:
                     draft = part.root.data.get("draft")
                     if draft is not None and not isinstance(draft, dict):
@@ -628,7 +661,7 @@ class FinancialAgentExecutor(AgentExecutor):
                         result = f"No s’ha confirmat el canvi. {exc} Revisa els assentaments abans de repetir-lo."
                     await self.enqueue_result(event_queue, result)
                     return
-                if skill in CONSUMERS and GROUP.search(context.get_user_input()):
+                if not form and skill in CONSUMERS and GROUP.search(context.get_user_input()):
                     skill = JOURNAL_CATEGORY_DISTRIBUTION
                 if skill == ASSIGN_JOURNAL_CATEGORY_BY_SELECTION:
                     try:
@@ -642,7 +675,7 @@ class FinancialAgentExecutor(AgentExecutor):
 
                 # Resolve only after the actual operation is known.
                 ref = None
-                if skill in CONSUMERS:
+                if not form and skill in CONSUMERS:
                     try:
                         ref = resolve(skill, context.get_user_input(), data)
                     except SelectionError as exc:
@@ -712,9 +745,16 @@ class FinancialAgentExecutor(AgentExecutor):
                     if skill != JOURNAL_CATEGORY_DISTRIBUTION:
                         query = self.agent.query_journal_entries
                         kwargs["record_id"] = data.get("record_id")
-                    result, table = await asyncio.to_thread(
-                        query, context.get_user_input(), selection_id=str(ref.handle) if ref else None, **kwargs,
-                    )
+                    if form and skill == QUERY_JOURNAL_ENTRIES:
+                        try:
+                            sql = monthly.category_sql(form["period"], form["key"])
+                            result, table = render_table(await asyncio.to_thread(select_data, sql))
+                        except (DataSelectionError, ValueError):
+                            result, table = "No s’han pogut consultar els moviments.", None
+                    else:
+                        result, table = await asyncio.to_thread(
+                            query, context.get_user_input(), selection_id=str(ref.handle) if ref else None, **kwargs,
+                        )
                     if skill == QUERY_JOURNAL_ENTRIES and table and table.get("selection_id"):
                         table["urn:ermes:workspace:v1"] = {
                             "version": 1, "activity": "financial.transactions", "type": "journal", "scope": str(ref.handle) if ref else "ledger",

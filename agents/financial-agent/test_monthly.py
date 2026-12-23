@@ -1,0 +1,126 @@
+import os
+import tempfile
+import unittest
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+import pyarrow as pa
+from deltalake import DeltaTable, write_deltalake
+
+from budgets import BUDGET_SCHEMA, find_budget, save_budget
+from categories import CATEGORY_SCHEMA
+from financial_goals import rows
+from financial_ids import uuid7
+from journal_entries import JOURNAL_SCHEMA
+from monthly import report, save_month, resolve_period
+
+
+class MonthlyTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        env = patch.dict(os.environ, ERMES_REPORT_CURRENCY="EUR")
+        env.start()
+        self.addCleanup(env.stop)
+        names = ["Food", "Market", "Travel", "Transfer", "Card", "Investment", "Asset", "Salary"]
+        self.ids = {name: str(uuid4()) for name in names}
+        roles = {"Transfer": "transfer", "Card": "settlement", "Investment": "investment", "Asset": "asset"}
+        cats = [dict(id=key, parent_id=self.ids["Food"] if name == "Market" else None, name=name,
+                     type="INCOME" if name == "Salary" else "EXPENSE", is_active=True,
+                     description="ermes:" + roles.get(name, ""), sort_order=i)
+                for i, (name, key) in enumerate(self.ids.items())]
+        write_deltalake(str(self.root / "categories"), pa.Table.from_pylist(cats, schema=CATEGORY_SCHEMA))
+        self.today = date(2031, 12, 12)
+        self.form = dict(period="2031-11", scope="global", currency="EUR", revision="", input="1000.00",
+                         values={self.ids["Market"]: "40.00"})
+        self.entries = []
+
+    def add(self, name, amount, day="2031-11-02", code="EUR"):
+        self.entries.append(dict(category_id=self.ids.get(name), operation_date=date.fromisoformat(day),
+            account_number="a", import_id="i", currency=code, amount=Decimal(amount), record_id=str(uuid4()),
+            imported_at=datetime(2031, 12, 1, tzinfo=timezone.utc)))
+
+    def write(self):
+        write_deltalake(str(self.root / "journal_entries"), pa.Table.from_pylist(self.entries, schema=JOURNAL_SCHEMA))
+
+    def test_compare(self):
+        save_month(self.root, self.form)
+        for key, value in [("Market", "-55"), ("Market", "5"), ("Salary", "500"),
+                           ("Travel", "-10"), (None, "-3"), ("Transfer", "-90"), ("Transfer", "90"),
+                           ("Investment", "-25"), ("Card", "-55"), ("Asset", "-200")]:
+            self.add(key, value)
+        self.entries.append(self.entries[0])
+        self.add("Market", "-1", "2031-12-01")
+        self.add("Market", "-7", code="USD")
+        self.write()
+        summary, table = report(self.root, "Vull veure les finances del mes de novembre.", today=self.today)
+        self.assertIn("saldo 437.00", summary)
+        by_name = {r[0]: r[1:] for r in table["rows"]}
+        self.assertEqual(by_name["Market"], ["40.00", "50.00", "-10.00", "125.0%", "Excedit"])
+        self.assertEqual(by_name["Food"][1], "0.00")
+        self.assertEqual(by_name["Travel"][-1], "Sense línia")
+        self.assertEqual(by_name["Sense categoria"][1], "3.00")
+        self.assertIn("Duplicats omesos: 1", table["urn:ermes:workspace:v1"]["description"])
+
+    def test_missing_and_history(self):
+        for m, last in [(8, 31), (9, 30), (10, 31)]:
+            self.add("Travel", "-10", f"2031-{m:02d}-01")
+            self.add("Travel", "-2", f"2031-{m:02d}-{last}")
+        self.write()
+        write_deltalake(str(self.root / "data_imports"), pa.table({"import_id": ["i"], "status": ["completed"]}))
+        summary, table = report(self.root, "novembre", True, self.today)
+        self.assertIn("Sense pressupost", summary)
+        self.assertEqual(table["rows"][0][1:5], ["—"] * 4)
+        sheet = table["urn:ermes:worksheet:v1"]
+        self.assertEqual(sheet["entries"][2]["average"], "12.00")
+        self.assertIsNone(sheet["entries"][2]["history"]["2031-07"])
+        self.assertEqual(resolve_period("aquest mes", self.today), "2031-12")
+
+    def test_revision_and_approval(self):
+        uid, _, _ = save_month(self.root, self.form)
+        current = find_budget(self.root, uid)
+        self.assertEqual(current["status"], "draft")
+        self.assertEqual(current["planned_savings"], Decimal("960.00"))
+        with self.assertRaises(ValueError):
+            save_month(self.root, self.form)
+        update = dict(self.form, revision=current["updated_at"].isoformat(), input="1200")
+        save_month(self.root, update)
+        with self.assertRaises(ValueError):
+            save_month(self.root, update)
+        latest = find_budget(self.root, uid)
+        fields = {k: str(latest[k]) for k in ("name", "currency", "period_start", "period_end",
+                                              "expected_income", "planned_savings")}
+        save_budget(self.root, dict(fields, status="approved"), uid, latest["updated_at"].isoformat())
+        approved = find_budget(self.root, uid)
+        self.assertEqual(len(approved["lines"]), 1)
+        with self.assertRaises(ValueError):
+            save_month(self.root, dict(update, revision=approved["updated_at"].isoformat()))
+        self.assertEqual(len(rows(self.root, "budgets")), 1)
+
+    def test_closed_month_has_no_fabricated_actuals(self):
+        uid, _, _ = save_month(self.root, self.form)
+        current = find_budget(self.root, uid)
+        fields = {k: str(current[k]) for k in ("name", "currency", "period_start", "period_end",
+                                              "expected_income", "planned_savings")}
+        save_budget(self.root, dict(fields, status="closed"), uid, current["updated_at"].isoformat())
+        summary, table = report(self.root, "novembre", True, self.today)
+        self.assertIn("closed", summary)
+        self.assertTrue(table["urn:ermes:worksheet:v1"]["presets"]["2031-11"]["locked"])
+        self.assertEqual(table["rows"][1][1:5], ["40.00", "—", "—", "—"])
+
+    def test_legacy_and_invalid(self):
+        for changes in (dict(currency="USD"), dict(input="1.001"), dict(input="-1"),
+                        dict(scope="private"), dict(values={self.ids["Salary"]: "2"})):
+            with self.assertRaises(ValueError):
+                save_month(self.root, dict(self.form, **changes))
+        now = datetime.now(timezone.utc)
+        record = dict(budget_id=uuid7(now), period_start=date(2031, 11, 1), period_end=date(2031, 11, 30),
+                      currency="EUR", name="Old", status="draft", created_at=now, updated_at=now)
+        write_deltalake(str(self.root / "budgets"), pa.Table.from_pylist([record], schema=BUDGET_SCHEMA))
+        save_month(self.root, dict(self.form, revision=now.isoformat()))
+        self.assertEqual(DeltaTable(str(self.root / "budgets")).version(), 1)
+        self.assertEqual(find_budget(self.root, "Old")["lines"][0]["planned"], Decimal("40.00"))

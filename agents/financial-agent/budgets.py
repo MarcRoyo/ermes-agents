@@ -26,6 +26,17 @@ BUDGET_SCHEMA = pa.schema([
 ])
 
 
+# Nested lines and header share the same Delta commit. Older rows have null extensions.
+MONTHLY_SCHEMA = pa.schema([*BUDGET_SCHEMA, ("scope", pa.string()), ("source", pa.string()),
+    ("lines", pa.list_(pa.struct([("category_id", pa.string()), ("planned", MONEY)])))])
+
+
+def overlaps(record, start, end, currency):
+    return (record["status"] in ("draft", "approved") and record["period_start"] <= end
+            and record["period_end"] >= start and (record.get("scope") or "global") == "global"
+            and (not record["currency"] or not currency or record["currency"] == currency))
+
+
 def missing_budget_fields(fields: dict) -> list[str]:
     return [key for key in ("name", "period_start", "period_end")
             if not isinstance(fields.get(key), str) or not fields[key].strip()]
@@ -66,7 +77,8 @@ def find_budget(root: Path, reference: str) -> dict:
     return matches[0]
 
 
-def save_budget(root: Path, fields: dict, identifier: str, original_version: str | None = None):
+def save_budget(root: Path, fields: dict, identifier: str, original_version: str | None = None,
+                *, lines=None, source=None):
     uid = UUID(identifier)
     if uid.version != 7:
         raise ValueError("Cal un UUIDv7.")
@@ -75,8 +87,26 @@ def save_budget(root: Path, fields: dict, identifier: str, original_version: str
     path = str(root / "budgets")
     with (root / ".budgets.lock").open("a") as lock:
         flock(lock, LOCK_EX)
-        previous = next((b for b in rows(root, "budgets") if b["budget_id"] == str(uid)), None)
-        if previous and all(previous[k] == v for k, v in budget.items()):
+        records = rows(root, "budgets")
+        previous = next((b for b in records if b["budget_id"] == str(uid)), None)
+        if lines is not None:
+            if budget["status"] != "draft" or (previous and previous["status"] != "draft"):
+                raise ValueError("Només es poden modificar esborranys.")
+            if previous and original_version != previous["updated_at"].isoformat():
+                raise ValueError("Revisió caducada. Torna a obrir el pressupost.")
+            budget.update(lines=lines, scope="global", source=source)
+        elif previous and previous.get("lines") is not None:
+            if any(previous[k] != budget[k] for k in (
+                "period_start", "period_end", "currency", "expected_income", "planned_savings"
+            )):
+                raise ValueError("Edita els imports al planificador mensual.")
+            budget.update(lines=previous["lines"], scope=previous["scope"], source=previous["source"])
+        if budget["status"] in ("draft", "approved") and any(
+            b["budget_id"] != str(uid) and (b.get("lines") is not None or lines is not None)
+            and overlaps(b, budget["period_start"], budget["period_end"], budget["currency"]) for b in records
+        ):
+            raise ValueError("Ja hi ha un pressupost per a aquest període. Torna a obrir el planificador.")
+        if previous and all(previous.get(k) == v for k, v in budget.items()):
             return
         if original_version is None:
             if previous:
@@ -91,12 +121,12 @@ def save_budget(root: Path, fields: dict, identifier: str, original_version: str
             approved = None
         budget.update(budget_id=str(uid), approved_at=approved, updated_at=now,
                       created_at=previous["created_at"] if previous else now)
-        source = pa.Table.from_pylist([budget], schema=BUDGET_SCHEMA)
+        source = pa.Table.from_pylist([budget], schema=MONTHLY_SCHEMA)
         if previous:
             DeltaTable(path).merge(source, "t.budget_id = s.budget_id", source_alias="s",
-                                   target_alias="t").when_matched_update_all().execute()
+                                   target_alias="t", merge_schema=True).when_matched_update_all().execute()
         else:
-            write_deltalake(path, source, mode="append")
+            write_deltalake(path, source, mode="append", schema_mode="merge")
 
 
 def list_budgets(root: Path):

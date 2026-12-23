@@ -1,6 +1,8 @@
 from a2a.types import AgentSkill
 
 
+MONTHLY_OVERVIEW = "monthly_financial_overview"
+MONTHLY_PLANNER = "plan_monthly_budget"
 CREATE_BUDGET = "create_budget"
 EDIT_BUDGET = "edit_budget"
 LIST_BUDGETS = "list_budgets"
@@ -27,6 +29,19 @@ PATRIMONY_VIEWS = ("assets", "liabilities", "brokerage", "managed", "institution
 
 
 AGENT_SKILLS = [
+    AgentSkill(id=MONTHLY_OVERVIEW, name="Monthly financial overview",
+        description="Show monthly finances and compare expenses by category with a budget. Read only.",
+        tags=["finance", "budgets", "monthly"],
+        examples=["Vull veure com van les finances aquest mes.", "Vull veure les finances del mes de novembre.",
+                  "Vull comparar les despeses d'aquest mes amb el pressupost.",
+                  "Quiero comparar mis gastos de este mes con el presupuesto", "Cómo van mis finanzas en noviembre",
+                  "Show my finances this month", "Compare monthly spending with my budget"]),
+    AgentSkill(id=MONTHLY_PLANNER, name="Open monthly budget planner",
+        description="Start a new monthly budget or review a monthly draft interactively. Opens the planner without saving.",
+        tags=["finance", "budgets", "monthly"],
+        examples=["Vull crear un nou pressupost mensual.", "Obre el planificador mensual",
+                  "Quiero crear un presupuesto mensual", "Planificar el presupuesto del mes",
+                  "Create a new monthly budget", "Open my monthly budget planner"]),
     AgentSkill(id=LIST_BUDGETS, name="List budgets", description="List planned budgets (pressupostos) by period.",
         tags=["finance", "budgets"],
         examples=[
