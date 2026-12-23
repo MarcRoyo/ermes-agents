@@ -24,6 +24,7 @@ from xlrd.compdoc import CompDocError
 from bank_account_query import BankAccountFilters
 from categories import CategoryRequest, ParentCategoryNotFound, add_category
 from data_selection_client import (
+    assign_journal_category_subset,
     DataSelection,
     DataSelectionError,
     DataSelectionTableMissing,
@@ -93,6 +94,30 @@ class JournalSelectionRequest(BaseModel):
 
 class AssignJournalSelectionCategoryRequest(JournalSelectionRequest):
     category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class WorkspaceSubset(BaseModel):
+    value: UUID
+    handle: UUID
+    keys: list[UUID] = Field(min_length=1, max_length=200)
+    label: str = Field(min_length=1, max_length=160)
+
+
+def journal_editor(table):
+    if (table.get("result_kind") != "journal_rows" or not table.get("rows") or table.get("truncated")
+            or table.get("source_truncated") or not {"record_id", "category_name", "category_id"} <= set(table.get("columns", []))):
+        return None
+    columns = table["columns"]
+    if any(row[columns.index("category_id")] for row in table["rows"]):
+        return None
+    try:
+        choices = select_data("SELECT id, name FROM categories WHERE is_active = TRUE ORDER BY sort_order, name, id")
+    except DataSelectionError:
+        return None
+    if not choices.rows or choices.truncated:
+        return None
+    return dict(column="category_name", key="record_id", skill=ASSIGN_JOURNAL_CATEGORY_BY_SELECTION,
+                argument="category", choices=[dict(value=value, label=name) for value, name in choices.rows])
 
 
 class AssignJournalRecordCategoryRequest(BaseModel):
@@ -462,7 +487,7 @@ class FinancialAgent:
                 AgentExtension(uri="urn:ermes:activities:v1", params={"activities": [{
                     "version": 1, "type": "financial.transactions", "locale": "ca",
                     "label": "Gestió de moviments", "description": "Consulta els moviments del diari.",
-                    "skills": [QUERY_JOURNAL_ENTRIES, LIST_CATEGORIES],
+                    "skills": [QUERY_JOURNAL_ENTRIES, LIST_CATEGORIES, ASSIGN_JOURNAL_CATEGORY_BY_SELECTION],
                     "workspaces": ["journal"], "icon": "table",
                 }]}),
                 AgentExtension(uri="urn:ermes:skills:v1", params=SKILL_METADATA),
@@ -563,6 +588,24 @@ class FinancialAgentExecutor(AgentExecutor):
                 if not isinstance(skill, str):
                     continue
                 data = part.root.data
+                if skill == ASSIGN_JOURNAL_CATEGORY_BY_SELECTION and "workspace_subset" in data:
+                    try:
+                        subset = WorkspaceSubset.model_validate(data["workspace_subset"])
+                        ref = resolve(skill, "selecció", data)
+                        if ref.handle != subset.handle or len(set(subset.keys)) != len(subset.keys):
+                            raise ValueError
+                        assignment = await asyncio.to_thread(
+                            assign_journal_category_subset, str(ref.handle), str(subset.value),
+                            list(map(str, subset.keys)), subset.label,
+                        )
+                        result = (f"Categoria «{assignment.category_name}» aplicada. "
+                                  f"Assentaments actualitzats: {assignment.updated_rows}.")
+                    except (KeyError, TypeError, ValueError, SelectionError):
+                        result = "Selecció no vàlida. Torna a consultar els assentaments."
+                    except DataSelectionError as exc:
+                        result = f"No s’ha confirmat el canvi. {exc} Revisa els assentaments abans de repetir-lo."
+                    await self.enqueue_result(event_queue, result)
+                    return
                 if skill in CONSUMERS and GROUP.search(context.get_user_input()):
                     skill = JOURNAL_CATEGORY_DISTRIBUTION
                 if skill == ASSIGN_JOURNAL_CATEGORY_BY_SELECTION:
@@ -653,7 +696,7 @@ class FinancialAgentExecutor(AgentExecutor):
                     if skill == QUERY_JOURNAL_ENTRIES and table and table.get("selection_id"):
                         table["urn:ermes:workspace:v1"] = {
                             "version": 1, "activity": "financial.transactions", "type": "journal", "scope": str(ref.handle) if ref else "ledger",
-                            "title": "Moviments del diari", "result_ref": str(table["selection_id"]),
+                            "title": "Moviments del diari", "short_title": "Diari", "result_ref": str(table["selection_id"]),
                             "partial": bool(table.get("truncated") or table.get("source_truncated") or (ref and ref.truncated)),
                             "description": "Consulta parcial" if table.get("truncated") or table.get("source_truncated")
                             or (ref and ref.truncated) else "Resultat de la consulta",
@@ -662,6 +705,10 @@ class FinancialAgentExecutor(AgentExecutor):
                                 {"type": "table"}, {"type": "actions"},
                             ],
                         }
+                        if data.get("workspace_edit_v1") is True and not ref:
+                            editor = await asyncio.to_thread(journal_editor, table)
+                            if editor:
+                                table["urn:ermes:table-editor:v1"] = editor
                         # This reads the entire category catalog, never a filtered selection.
                         table["urn:ermes:offers:v1"] = [{
                             "version": 1, "locale": "ca", "label": "Llista totes les categories",

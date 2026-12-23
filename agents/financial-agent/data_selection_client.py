@@ -102,6 +102,14 @@ def assign_journal_category_by_selection(selection_id: str, category: str) -> Ca
     )
 
 
+def assign_journal_category_subset(selection_id: str, category: str, record_ids: list[str],
+                                   expected_name: str) -> CategoryAssignment:
+    return update_journal_categories("assign_journal_category_subset", {
+        "selection_id": selection_id, "category": category, "record_ids": record_ids,
+        "expected_name": expected_name,
+    }, CategoryAssignment)
+
+
 def assign_journal_category_by_record_id(record_id: str, category: str) -> CategoryAssignment:
     return update_journal_categories(
         "assign_journal_category_by_record_id",
