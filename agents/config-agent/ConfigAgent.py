@@ -21,7 +21,7 @@ from a2a.types import (
     AgentCard,
     AgentExtension,
     AgentSkill,
-    DataPart,
+    Part, DataPart,
 )
 
 from a2a.server.agent_execution import AgentExecutor, RequestContext
@@ -310,6 +310,18 @@ class ConfigAgent:
     def build_a2a_server(self) -> A2AStarletteApplication:
 
         skills = [
+            AgentSkill(id="manage_backups", name="Còpies de seguretat d’Ermes",
+                description="Open backup management to create, restore or list Ermes Delta backups. No changes until confirmation.",
+                tags=["backup", "restore", "system"],
+                examples=[
+                    "vull crear una nova copia de seguretat de Ermes",
+                    "Vull crear una còpia de seguretat d’Ermes",
+                    "vull restaurar una copia de seguretat",
+                    "digues els backups que tinc al meu disc dur",
+                    "Crear o restaurar una copia de seguridad",
+                    "List my backups on disk", "Back up Ermes", "Restore an Ermes backup",
+                ],
+            ),
             AgentSkill(id="indexa", name="Indexar dades", description="Rebuild the intent index.",
                 tags=["config", "requires:confirmation"],
                 examples=[
@@ -354,6 +366,7 @@ class ConfigAgent:
             ),
         ]
         domains = {
+            "manage_backups": "config",
             "get_time": "time",
             "get_weather": "weather",
             "indexa": "config",
@@ -384,6 +397,12 @@ class ConfigAgent:
             default_output_modes=["text"],
             capabilities=AgentCapabilities(streaming=False, extensions=[
                 AgentExtension(uri="urn:ermes:skills:v1", params=metadata),
+                AgentExtension(uri="urn:ermes:activities:v1", params={"activities": [{
+                    "version": 1, "type": "system.backups", "locale": "ca", "icon": "list",
+                    "label": "Crear, restaurar o consultar còpies de seguretat",
+                    "description": "Administrar les còpies de les taules Delta d’Ermes.",
+                    "skills": ["manage_backups"], "workspaces": ["backups"],
+                }]}),
             ]),
             skills=skills,
         )
@@ -413,6 +432,19 @@ class ConfigAgentExecutor(AgentExecutor):
     ) -> None:
         command = next((part.root.data.get("skill") for part in context.message.parts
                         if isinstance(part.root, DataPart)), context.get_user_input())
+        if command == "manage_backups":
+            message = new_agent_text_message(
+                "Obre Còpies per consultar, crear o restaurar una còpia de seguretat. "
+                "Cal confirmar cada creació o restauració."
+            )
+            message.parts.append(Part(root=DataPart(data={"urn:ermes:workspace:v1": {
+                "version": 1, "activity": "system.backups", "type": "backups", "scope": "system",
+                "title": "Còpies de seguretat", "short_title": "Còpies",
+                "description": "Taules Delta d’Ermes", "components": [{"type": "backups"}],
+                "ttl_s": 120,
+            }})))
+            await event_queue.enqueue_event(message)
+            return
         result = await self.agent.invoke(command)
         await event_queue.enqueue_event(new_agent_text_message(result))
 
