@@ -10,6 +10,7 @@ from uuid import UUID
 
 from deltalake import DeltaTable
 
+from categories import resolve
 from budgets import overlaps, save_budget
 from financial_goals import amount, rows
 from financial_ids import uuid7
@@ -61,6 +62,8 @@ def prior(period, count):
 
 
 def role(category, categories):
+    if category and any(c.get("category_type") for c in categories.values()):
+        return resolve(categories, category["id"])["classification"] or "unresolved"
     seen = set()
     while category and category["id"] not in seen:
         seen.add(category["id"])
@@ -138,11 +141,13 @@ def ledger(root, period, categories, today):
                     latest = max(latest, r["imported_at"]) if latest else r["imported_at"]
                 cat = categories.get(r.get("category_id"))
                 kind = role(cat, categories)
-                if kind in ("transfer", "settlement", "asset", "investment"):
+                if not cat:
+                    kind = "uncategorized"
+                if kind in ("unresolved", "uncategorized", "transfer", "settlement", "asset", "investment"):
                     if month == period:
                         excluded[kind] -= value
                     continue
-                if (cat and cat["type"] == "INCOME" and kind != "refund") or (not cat and value > 0):
+                if kind == "income" or (cat and cat["type"] == "INCOME" and kind is None):
                     if month == period:
                         income += value
                     continue
@@ -174,7 +179,7 @@ def ledger(root, period, categories, today):
 
 def applicable(categories):
     return [c for c in categories.values() if c["type"] == "EXPENSE" and c["is_active"]
-            and role(c, categories) in (None, "refund")]
+            and role(c, categories) in (None, "expense", "refund") and not c.get("category_type")]
 
 
 def existing(records, period):
@@ -244,7 +249,7 @@ def report(root, message, planning=False, today=None, saved=None):
     data = ledger(root, period, categories, today)
     lines = lines_of(record)
     code = currency()
-    expenses = sum(data["actual"].values(), ZERO)
+    expenses = sum((v for k, v in data["actual"].items() if k), ZERO)
     observed = period in data["history"]
     income = data["income"] if observed else None
     if not observed:
@@ -261,12 +266,14 @@ def report(root, message, planning=False, today=None, saved=None):
         "Ingressos previstos": planned_income, "Ingressos registrats": income,
         "Despeses previstes": planned, "Despeses registrades": expenses,
         "Estalvi previst": savings, "Saldo registrat": balance,
-        "Sense categoria": data["actual"].get("", ZERO) if observed else None,
+        "Sense categoria": data["excluded"].get("uncategorized", ZERO) if observed else None,
         "Desviació d’estalvi": balance - savings if observed and savings is not None else None,
-        **{f"Exclòs · {k}": v for k, v in data["excluded"].items()},
+        **{f"Exclòs · {k}": v for k, v in data["excluded"].items() if k != "uncategorized"},
     }
     keys = list(dict.fromkeys([c["id"] for c in applicable(categories)] + list(lines) + list(data["actual"])))
-    labels = [categories[k]["name"] if k in categories else k or "Sense categoria" for k in keys]
+    labels = [" / ".join(c["name"] for c in resolve(categories,k)["path"])
+              if k in categories and categories[k].get("parent_id") and role(categories[k],categories) == "expense"
+              else categories[k]["name"] if k in categories else k or "Sense categoria" for k in keys]
     table_rows = []
     for key, label in zip(keys, labels):
         actual = data["actual"].get(key, ZERO) if observed else None

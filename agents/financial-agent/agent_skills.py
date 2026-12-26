@@ -12,6 +12,7 @@ ADD_CATEGORY = "add_category"
 AUTO_CATEGORIZE_JOURNAL_ENTRIES = "auto_categorize_journal_entries"
 ASSIGN_JOURNAL_CATEGORY_BY_SELECTION = "assign_journal_category_by_selection"
 ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID = "assign_journal_category_by_record_id"
+MANAGE_CATEGORIES = "manage_categories"
 LIST_CATEGORIES = "list_categories"
 CATEGORY_LIST_COMMANDS = {LIST_CATEGORIES, "list categories"}
 QUERY_JOURNAL_ENTRIES = "query_journal_entries"
@@ -101,7 +102,6 @@ AGENT_SKILLS = [
         description="List all imported journal entries without filters or grouping.",
         tags=["accepts:recent-results", "accounting", "finance"],
         examples=[
-            LIST_ACCOUNTING_ENTRIES,
             "list accounting entries",
             "Ensenya tots els assentaments importats",
             "Listado completo de apuntes contables",
@@ -174,8 +174,8 @@ AGENT_SKILLS = [
         id=ADD_CATEGORY,
         name="Add category",
         description=(
-            "Creates a journal category. Send a data part with skill, name, and type "
-            "(INCOME or EXPENSE). Optional fields are parent_id, description, is_active, and sort_order."
+            "Prepares a journal category for confirmation. Send a data part with skill, name, and type "
+            "(INCOME, EXPENSE or TRANSFER). Optional fields are parent_id and description."
         ),
         tags=["accounting", "finance", "categories"],
         examples=[
@@ -186,12 +186,21 @@ AGENT_SKILLS = [
             "Create an income category called Salary",
         ],
     ),
+    AgentSkill(id=MANAGE_CATEGORIES, name="Confirmed category change",
+        description="Only for signed category workspace actions. Open list_categories to manage categories.",
+        tags=["finance", "categories"], examples=[]),
     AgentSkill(
         id=LIST_CATEGORIES,
         name="List categories",
         description="Lists active and inactive journal categories in display order.",
         tags=["accounting", "finance", "categories"],
         examples=[
+            "Voldria veure les meves categories.",
+            "Mostra'm les meves categories.",
+            "Vull gestionar les categories dels assentaments comptables.",
+            "Quiero gestionar las categorías de mis asientos contables",
+            "Muéstrame mis categorías",
+            "Manage my journal categories",
             "List categories",
             "Llista les categories",
             "Quines categories de despesa hi ha?",
@@ -325,17 +334,15 @@ _INPUTS = {
     )],
     ADD_CATEGORY: [
         _input("name", "common.string.v1", "Category name"),
-        _input("type", "financial.category_type.v1", "INCOME or EXPENSE"),
+        _input("type", "financial.category_type.v1", "INCOME, EXPENSE or TRANSFER"),
         _input("parent_id", "common.uuid.v1", "Parent category", False),
         _input("description", "common.string.v1", "Category description", False),
-        _input("is_active", "common.boolean.v1", "Active flag", False, json_type="boolean"),
-        _input("sort_order", "common.integer.v1", "Display order", False, json_type="integer"),
     ],
     ASSIGN_JOURNAL_CATEGORY_BY_SELECTION: [_CATEGORY],
     ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID: [dict(field, verbatim=True) for field in (_RECORD, _CATEGORY)],
 }
 _DRAFTS = {CREATE_BUDGET, EDIT_BUDGET, CREATE_FINANCIAL_GOAL, FINANCIAL_ENTRY, EDIT_FINANCIAL_RECORD}
-_WRITES = _DRAFTS | {ADD_CATEGORY, IMPORT_ATTACHED_FILE, AUTO_CATEGORIZE_JOURNAL_ENTRIES,
+_WRITES = _DRAFTS | {MANAGE_CATEGORIES, ADD_CATEGORY, IMPORT_ATTACHED_FILE, AUTO_CATEGORIZE_JOURNAL_ENTRIES,
                      ASSIGN_JOURNAL_CATEGORY_BY_SELECTION, ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID}
 _EXCLUSIONS = {
     AUTO_CATEGORIZE_JOURNAL_ENTRIES: ["Grouping, listing, counting or totaling entries by category"],

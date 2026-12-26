@@ -121,13 +121,13 @@ class CategoryRoutingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(select.call_args.kwargs, {"selection_id": selection})
             executor.enqueue_result.assert_awaited_once_with(queue, "report", {"selection_id": "result"})
             with closing(sqlite3.connect(":memory:")) as db:
-                db.execute("CREATE TABLE journal_entries(category_name, amount, currency)")
-                db.executemany("INSERT INTO journal_entries VALUES (?, ?, ?)", [
-                    ("Transport", -12, "EUR"), ("Transport", 2, "EUR"),
-                    ("Transport", -5, "USD"), ("Food", -7, "EUR"),
+                db.execute("CREATE TABLE journal_entries(category_id, category_name, amount, currency)")
+                db.executemany("INSERT INTO journal_entries VALUES (?, ?, ?, ?)", [
+                    ("t", "Transport", -12, "EUR"), ("t", "Transport", 2, "EUR"),
+                    ("t", "Transport", -5, "USD"), ("f", "Food", -7, "EUR"),
                 ])
                 self.assertCountEqual(db.execute(select.call_args.args[0]).fetchall(), [
-                    ("Transport", 2, -10, "EUR"), ("Transport", 1, -5, "USD"), ("Food", 1, -7, "EUR"),
+                    ("t", "Transport", 2, -10, "EUR"), ("t", "Transport", 1, -5, "USD"), ("f", "Food", 1, -7, "EUR"),
                 ])
 
             # A missing selection must not silently expand the report to the whole journal.

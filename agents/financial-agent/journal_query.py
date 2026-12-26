@@ -127,10 +127,10 @@ novembre", use November 16 and November 23 of the same year."""
 
 def category_totals_sql(filters: str = "") -> str:
     return (
-        "SELECT COALESCE(category_name, 'Uncategorized') AS category_name, "
+        "SELECT category_id, COALESCE(MAX(category_name), 'Uncategorized') AS category_name, "
         "COUNT(*) AS entry_count, SUM(amount) AS total_amount, currency "
         f"FROM journal_entries{filters} "
-        "GROUP BY journal_entries.category_name, currency "
+        "GROUP BY journal_entries.category_id, currency "
         "ORDER BY category_name, currency"
     )
 

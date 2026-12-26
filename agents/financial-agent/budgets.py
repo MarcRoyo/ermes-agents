@@ -90,6 +90,9 @@ def save_budget(root: Path, fields: dict, identifier: str, original_version: str
         records = rows(root, "budgets")
         previous = next((b for b in records if b["budget_id"] == str(uid)), None)
         if lines is not None:
+            active = {r["id"] for r in rows(root, "categories") if r["is_active"]}
+            if any(line["category_id"] not in active for line in lines):
+                raise ValueError("Categoria inexistent o arxivada.")
             if budget["status"] != "draft" or (previous and previous["status"] != "draft"):
                 raise ValueError("Només es poden modificar esborranys.")
             if previous and original_version != previous["updated_at"].isoformat():

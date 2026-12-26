@@ -58,12 +58,14 @@ class MonthlyTests(unittest.TestCase):
         self.add("Market", "-7", code="USD")
         self.write()
         summary, table = report(self.root, "Vull veure les finances del mes de novembre.", today=self.today)
-        self.assertIn("saldo 437.00", summary)
+        self.assertIn("saldo 440.00", summary)
         by_name = {r[0]: r[1:] for r in table["rows"]}
         self.assertEqual(by_name["Market"], ["40.00", "50.00", "-10.00", "125.0%", "Excedit"])
         self.assertEqual(by_name["Food"][1], "0.00")
         self.assertEqual(by_name["Travel"][-1], "Sense línia")
-        self.assertEqual(by_name["Sense categoria"][1], "3.00")
+        self.assertNotIn("Sense categoria", by_name)
+        metrics = table["urn:ermes:workspace:v1"]["components"]
+        self.assertIn({"type":"metric", "label":"Sense categoria", "value":"3.00"}, metrics)
         self.assertIn("Duplicats omesos: 1", table["urn:ermes:workspace:v1"]["description"])
 
     def test_missing_and_history(self):
@@ -124,3 +126,16 @@ class MonthlyTests(unittest.TestCase):
         save_month(self.root, dict(self.form, revision=now.isoformat()))
         self.assertEqual(DeltaTable(str(self.root / "budgets")).version(), 1)
         self.assertEqual(find_budget(self.root, "Old")["lines"][0]["planned"], Decimal("40.00"))
+
+    def test_explicit_roots_override_legacy_hints_and_signs(self):
+        from categories import migrate
+        migrate(self.root, {self.ids["Food"]: "expense", self.ids["Salary"]: "transfer",
+                            self.ids["Transfer"]: "income"}, 0)
+        for name, value in [("Market", "-10"), ("Salary", "200"), ("Transfer", "30"),
+                            ("Travel", "-8"), (None, "500")]:
+            self.add(name, value)
+        self.write()
+        summary, table = report(self.root, "novembre", today=self.today)
+        self.assertIn("saldo 20.00", summary)
+        self.assertIn("Despeses / Food / Market", [r[0] for r in table["rows"]])
+        self.assertNotIn("Travel", [r[0] for r in table["rows"]])

@@ -22,7 +22,8 @@ from xlrd import XLRDError
 from xlrd.compdoc import CompDocError
 
 from bank_account_query import BankAccountFilters
-from categories import CategoryRequest, ParentCategoryNotFound, add_category
+from category_manager import manager
+from categories import CategoryRequest
 from data_selection_client import (
     assign_journal_categories,
     assign_journal_category_subset,
@@ -40,6 +41,7 @@ from agent_skills import (
     SKILL_METADATA,
     ACCOUNTING_COMMANDS,
     ACCOUNTING_TITLE,
+    MANAGE_CATEGORIES,
     ADD_CATEGORY,
     CREATE_BUDGET, EDIT_BUDGET, LIST_BUDGETS, MONTHLY_OVERVIEW, MONTHLY_PLANNER,
     CREATE_FINANCIAL_GOAL,
@@ -205,6 +207,9 @@ class FinancialAgent:
         )
 
     def list_categories(self) -> tuple[str, dict | None]:
+        result, table = manager()
+        if table is not None:
+            return result, table
         return self.list_selection(
             "SELECT * FROM categories ORDER BY sort_order, name, id", "Categories",
             "There are no categories yet.",
@@ -256,21 +261,6 @@ class FinancialAgent:
             return f"Could not read {title.lower()}.", None
         text, table = render_table(selection, title)
         return (text if selection.rows else empty_message), table
-
-    def add_category(self, request: CategoryRequest) -> str:
-        root = os.getenv("ERMES_FINANCIAL_DATA_ROOT")
-        if not root:
-            return "Category storage is unavailable."
-
-        try:
-            category_id = add_category(Path(root), request)
-        except ParentCategoryNotFound:
-            return "The parent category does not exist."
-        except (DeltaError, OSError, ValueError):
-            logging.getLogger(__name__).exception("Could not write categories")
-            return "Could not save the category."
-
-        return f"Added category with ID `{category_id}`."
 
     def assign_journal_category_by_selection(self, request: AssignJournalSelectionCategoryRequest) -> str:
         try:
@@ -496,6 +486,11 @@ class FinancialAgent:
             default_output_modes=["text"],
             capabilities=AgentCapabilities(streaming=False, extensions=[
                 AgentExtension(uri="urn:ermes:activities:v1", params={"activities": [{
+                    "version": 1, "type": "financial.category_management", "locale": "ca",
+                    "label": "Categories", "description": "Gestiona les categories del diari.",
+                    "skills": [LIST_CATEGORIES, MANAGE_CATEGORIES, ADD_CATEGORY],
+                    "workspaces": ["financial.category_manager"], "icon": "list",
+                }, {
                     "version": 1, "type": "financial.budget_monitoring", "locale": "ca",
                     "label": "Finances mensuals", "description": "Compara imports previstos i registrats.",
                     "skills": [MONTHLY_OVERVIEW, QUERY_JOURNAL_ENTRIES], "workspaces": ["monthly_overview"],
@@ -545,6 +540,10 @@ class FinancialAgentExecutor(AgentExecutor):
                     continue
                 skill = part.root.data.get("skill")
                 form = part.root.data.get("workspace_form")
+                if skill == MANAGE_CATEGORIES:
+                    result, table = await asyncio.to_thread(manager, form)
+                    await self.enqueue_result(event_queue, result, table)
+                    return
                 if form is not None:
                     try:
                         form = monthly.verify(form, skill)
@@ -695,13 +694,10 @@ class FinancialAgentExecutor(AgentExecutor):
                     try:
                         request = CategoryRequest.model_validate(part.root.data)
                     except ValidationError:
-                        result = (
-                            "Invalid category request. Supply a name and type (INCOME or EXPENSE), "
-                            "and valid optional fields."
-                        )
-                    else:
-                        result = await asyncio.to_thread(self.agent.add_category, request)
-                    await self.enqueue_result(event_queue, result)
+                        await self.enqueue_result(event_queue, "Revisa el nom, el tipus i la categoria superior.")
+                        return
+                    result, table = await asyncio.to_thread(manager, request=request)
+                    await self.enqueue_result(event_queue, result, table)
                     return
                 if skill == AUTO_CATEGORIZE_JOURNAL_ENTRIES:
                     try:
