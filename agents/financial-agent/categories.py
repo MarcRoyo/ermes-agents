@@ -13,6 +13,7 @@ from unicodedata import normalize
 from uuid import UUID
 
 import pyarrow as pa
+import pyarrow.fs as fs
 from deltalake import DeltaTable, write_deltalake
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -47,6 +48,7 @@ CATEGORY_SCHEMA = pa.schema(
         pa.field("category_type", pa.string()),
         pa.field("created_at", pa.timestamp("us", tz="UTC")),
         pa.field("updated_at", pa.timestamp("us", tz="UTC")),
+        pa.field("invert_sign", pa.bool_()),
     ]
 )
 
@@ -68,12 +70,19 @@ def locked(root):
         yield
 
 
+def local_rows(table, path, columns=None):
+    # The shared volume is local. Native Arrow I/O avoids Python filesystem
+    # callbacks still running at interpreter shutdown in short-lived CLI jobs.
+    filesystem = fs.SubTreeFileSystem(str(path.resolve()), fs.LocalFileSystem())
+    return table.to_pyarrow_table(columns=columns, filesystem=filesystem).to_pylist()
+
+
 def read(root, name, columns=None):
     path = root / name
-    if not path.exists():
+    if not path.exists() or (path.is_dir() and not any(path.iterdir())):
         return [], -1
     table = DeltaTable(str(path))
-    return table.to_pyarrow_table(columns=columns).to_pylist(), table.version()
+    return local_rows(table, path, columns), table.version()
 
 
 def snapshot(root):
@@ -84,6 +93,15 @@ def snapshot(root):
     if len(catalog) != len(records):
         raise ValueError("Identificadors duplicats.")
     return catalog, revision
+
+
+def reporting_inversion(root):
+    """Only income and expense roots define the sign convention for reports."""
+    kind = root.get("category_type") if root else None
+    if kind not in ("income", "expense"):
+        return None
+    setting = root.get("invert_sign")
+    return kind == "expense" if setting is None else setting
 
 
 def resolve(catalog, key):
@@ -106,6 +124,7 @@ def resolve(catalog, key):
         path=path,
         root=path[0] if kind else None,
         classification=kind,
+        invert_sign=reporting_inversion(path[0] if path else None),
     )
 
 
@@ -130,6 +149,10 @@ def validate(catalog):
         siblings.add(pair)
         info = resolve(catalog, key)
         kind = row.get("category_type")
+        if row.get("invert_sign") is not None and (
+            kind not in ("income", "expense") or type(row["invert_sign"]) is not bool
+        ):
+            raise ValueError("Només les arrels d’ingressos i despeses poden definir el signe.")
         if kind is not None:
             if row["parent_id"] or kind not in ROOTS or kind in roots or not row["is_active"]:
                 raise ValueError("Arrel econòmica no vàlida.")
@@ -150,7 +173,7 @@ def dependencies(root, catalog):
     if journal.exists():
         table = DeltaTable(str(journal))
         if "category_id" in [field.name for field in table.schema().fields]:
-            entries = table.to_pyarrow_table(columns=["category_id"]).to_pylist()
+            entries = local_rows(table, journal, ["category_id"])
     for row in entries:
         if row["category_id"]:
             counts[row["category_id"]]["assentaments"] += 1
@@ -297,20 +320,22 @@ def version_token(root, revision):
     return f"{directory}-{revision}"
 
 
-def mutate(root, revision, op, key, values):
+def mutate(root, revision, op, key, values, additional=()):
     with locked(root):
         catalog, current = snapshot(root)
         if revision != version_token(root, current):
             raise ValueError("Revisió caducada. Torna a obrir les categories.")
         validate(catalog)
         row = catalog.get(key)
-        if not row or (row.get("category_type") and op != "create"):
+        if not row or (row.get("category_type") and op not in ("create", "toggle")):
             raise ValueError("Categoria protegida o inexistent.")
         kind = resolve(catalog, key)["classification"]
         expected = {
             "create": {"name", "description"},
             "edit": {"name", "description"},
             "move": {"parent"},
+            "assign": {"parent"},
+            "toggle": set(),
             "archive": set(),
             "restore": set(),
             "delete": set(),
@@ -321,8 +346,16 @@ def mutate(root, revision, op, key, values):
             or not all(isinstance(v, str) for v in values.values())
         ):
             raise ValueError("Paràmetres no vàlids.")
+        if additional and (op != "assign" or len(additional) > 200 or key in additional
+                           or len(set(additional)) != len(additional)):
+            raise ValueError("Selecció no vàlida.")
         counts = dependencies(root, catalog)[key]
-        if op in ("create", "edit"):
+        if op == "toggle":
+            inverted = reporting_inversion(row)
+            if inverted is None:
+                raise ValueError("El signe només es configura a l’arrel d’ingressos o despeses.")
+            row["invert_sign"] = not inverted
+        elif op in ("create", "edit"):
             if op == "create":
                 if not kind or not row["is_active"]:
                     raise ValueError("Cal una categoria superior activa i classificada.")
@@ -332,14 +365,21 @@ def mutate(root, revision, op, key, values):
             if not name or len(name) > 120 or len(values["description"]) > 500 or not name.isprintable():
                 raise ValueError("Revisa el nom i la descripció.")
             row.update(name=name, description=values["description"])
-        elif op == "move":
+        elif op in ("assign", "move"):
             target = values["parent"]
-            if (
-                not kind
-                or resolve(catalog, target)["classification"] != kind
-                or not catalog[target]["is_active"]
-            ):
+            destination = resolve(catalog, target)
+            if not destination["classification"] or not catalog[target]["is_active"]:
+                raise ValueError("Cal una categoria superior activa i classificada.")
+            if op == "assign":
+                if kind:
+                    raise ValueError("La categoria ja està classificada.")
+            elif not kind or destination["classification"] != kind:
                 raise ValueError("Cal un pare actiu de la mateixa classificació.")
+            for other in additional:
+                if (resolve(catalog, other)["classification"]
+                        or catalog[other]["parent_id"] != row["parent_id"]):
+                    raise ValueError("Selecciona categories pendents del mateix grup.")
+                catalog[other].update(parent_id=target, updated_at=datetime.now(timezone.utc))
             row["parent_id"] = target
         elif op == "delete":
             if counts:
@@ -355,10 +395,16 @@ def mutate(root, revision, op, key, values):
             row["is_active"] = op == "restore"
         row["updated_at"] = datetime.now(timezone.utc)
         commit(root, catalog, current)
+        if op == "toggle":
+            mode = "invertit" if row["invert_sign"] else "original"
+            return f"{row['name']} i subcategories · signe {mode} als informes mensuals."
+        if additional:
+            return f"{1 + len(additional)} categories classificades sota {catalog[target]['name']}."
         verb = dict(
             create="creada",
             edit="actualitzada",
             move="moguda",
+            assign="classificada",
             archive="arxivada",
             restore="restaurada",
             delete="eliminada",
@@ -383,7 +429,7 @@ def execute(root, envelope):
         or not 0 <= time.time() - body["issued"] <= 90
     ):
         raise ValueError("Acció caducada o no autoritzada.")
-    return mutate(root, body["revision"], body["operation"], body["key"], body["values"])
+    return mutate(root, body["revision"], body["operation"], body["key"], body["values"], body.get("additional", ()))
 
 
 def hierarchy(root):
@@ -401,6 +447,7 @@ def hierarchy(root):
                 path=" / ".join(r["name"] for r in info["path"]),
                 description=row["description"],
                 classification=info["classification"],
+                invert_sign=info["invert_sign"],
                 active=row["is_active"],
                 dependencies=dict(refs[key]),
                 ancestors=[r["id"] for r in info["path"][:-1]],

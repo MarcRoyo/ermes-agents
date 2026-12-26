@@ -139,3 +139,35 @@ class CategoryTests(unittest.TestCase):
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             self.assertEqual(sum(pool.map(writer, ["A","B"])),1)
+
+    def test_assignment_is_atomic_and_cannot_reclassify(self):
+        root = self.root / "pending"
+        legacy = [new_row(name) for name in ("Gas", "Aigua")]
+        write_deltalake(str(root / "categories"), pa.Table.from_pylist(legacy, schema=CATEGORY_SCHEMA))
+        migrate(root, {}, 0)
+        parent = str(add_category(root, CategoryRequest(name="Habitatge", type="EXPENSE")))
+        duplicate = str(add_category(root, CategoryRequest(name="Aigua", type="EXPENSE", parent_id=parent)))
+        revision = hierarchy(root)["revision"]
+        gas, water = [r["id"] for r in legacy]
+        values = {"parent": parent}
+        for extra in ([water], [duplicate], [gas], [water, water]):
+            with self.assertRaises(ValueError):
+                mutate(root, revision, "assign", gas, values, extra)
+            self.assertEqual(hierarchy(root)["revision"], revision)
+            self.assertIsNone(snapshot(root)[0][gas]["parent_id"])
+        with self.assertRaises(ValueError):
+            mutate(root, revision, "move", gas, values)
+        mutate(root, revision, "assign", gas, values)
+        with self.assertRaises(ValueError):
+            mutate(root, hierarchy(root)["revision"], "assign", gas, values)
+
+    def test_only_economic_reporting_roots_can_change_sign(self):
+        for key in (self.food, self.roots["transfer"]):
+            with self.assertRaises(ValueError):
+                self.change("toggle", key)
+        expense = self.roots["expense"]
+        self.change("toggle", expense)
+        catalog, _ = snapshot(self.root)
+        self.assertFalse(resolve(catalog, self.food)["invert_sign"])
+        self.assertIsNone(catalog[self.food]["invert_sign"])
+        self.assertEqual(catalog[expense]["category_type"], "expense")

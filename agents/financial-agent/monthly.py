@@ -87,6 +87,26 @@ def money(value):
     return "—" if value is None else f"{value:.2f}"
 
 
+def reporting_policy(categories):
+    """Resolve each branch once per report, retaining legacy behavior before migration."""
+    policies = {}
+    migrated = any(c.get("category_type") for c in categories.values())
+    for key, category in categories.items():
+        if migrated:
+            info = resolve(categories, key)
+            kind = info["classification"] or "unresolved"
+            inverted = info["invert_sign"]
+        else:
+            kind = role(category, categories)
+            if kind is None:
+                kind = "income" if category["type"] == "INCOME" else "expense"
+            if kind == "refund":
+                kind = "expense"
+            inverted = kind == "expense"
+        policies[key] = (kind, inverted)
+    return policies
+
+
 def ledger(root, period, categories, today):
     start, end = bounds(period)
     path = str(root / "journal_entries")
@@ -97,7 +117,7 @@ def ledger(root, period, categories, today):
                and not r.get("rejected_records") and not r.get("conflicting_records")}
     seen, fingerprints, incomplete = set(), set(), set()
     accounts = defaultdict(set)
-    income = ZERO
+    policies = reporting_policy(categories)
     latest = None
     skipped = duplicates = unclassified = missing = 0
     code = currency()
@@ -139,22 +159,16 @@ def ledger(root, period, categories, today):
                 history.setdefault(month, defaultdict(lambda: ZERO))
                 if month == period and r.get("imported_at"):
                     latest = max(latest, r["imported_at"]) if latest else r["imported_at"]
-                cat = categories.get(r.get("category_id"))
-                kind = role(cat, categories)
-                if not cat:
-                    kind = "uncategorized"
-                if kind in ("unresolved", "uncategorized", "transfer", "settlement", "asset", "investment"):
+                key = r.get("category_id")
+                kind, inverted = policies.get(key, ("uncategorized", None))
+                if kind not in ("income", "expense"):
                     if month == period:
                         excluded[kind] -= value
                     continue
-                if kind == "income" or (cat and cat["type"] == "INCOME" and kind is None):
-                    if month == period:
-                        income += value
-                    continue
-                key = cat["id"] if cat else ""
-                history[month][key] -= value
+                reported = -value if inverted else value
+                history[month][key] += reported
                 if month == period:
-                    actual[key] -= value
+                    actual[key] += reported
     complete = []
     for i in range(1, 13):
         month = prior(period, i)
@@ -173,7 +187,8 @@ def ledger(root, period, categories, today):
     ]
     if latest and (min(end, today) - latest.date()).days > 7:
         warnings.append("Dades possiblement desactualitzades")
-    return dict(income=income, actual=actual, history=history, complete=complete, excluded=dict(excluded),
+    income = sum((v for k, v in actual.items() if policies[k][0] == "income"), ZERO)
+    return dict(income=income, policies=policies, actual=actual, history=history, complete=complete, excluded=dict(excluded),
                 coverage=" · ".join(warnings), version=version, latest=latest)
 
 
@@ -249,7 +264,10 @@ def report(root, message, planning=False, today=None, saved=None):
     data = ledger(root, period, categories, today)
     lines = lines_of(record)
     code = currency()
-    expenses = sum((v for k, v in data["actual"].items() if k), ZERO)
+    def classification(key):
+        return data["policies"].get(key, ("unresolved", None))[0]
+
+    expenses = sum((v for k, v in data["actual"].items() if classification(k) == "expense"), ZERO)
     observed = period in data["history"]
     income = data["income"] if observed else None
     if not observed:
@@ -257,8 +275,13 @@ def report(root, message, planning=False, today=None, saved=None):
     balance = income - expenses if observed else None
     planned_income = record and record["expected_income"]
     savings = record and record["planned_savings"]
-    planned = sum(lines.values(), ZERO) if record and record.get("lines") is not None else (
-        planned_income - savings if planned_income is not None and savings is not None else None)
+    if record and record.get("lines") is not None:
+        planned = sum((v for k, v in lines.items() if classification(k) == "expense"), ZERO)
+        # Older drafts may include income and transfer lines in their saved expense sum.
+        if planned_income is not None and any(classification(k) != "expense" for k in lines):
+            savings = planned_income - planned
+    else:
+        planned = planned_income - savings if planned_income is not None and savings is not None else None
     status = conflict or (f'{record["status"]} · {record["budget_id"]}' if record else "Sense pressupost")
     if record and record.get("lines") is None:
         status += " · Sense detall per categoria"
@@ -272,12 +295,22 @@ def report(root, message, planning=False, today=None, saved=None):
     }
     keys = list(dict.fromkeys([c["id"] for c in applicable(categories)] + list(lines) + list(data["actual"])))
     labels = [" / ".join(c["name"] for c in resolve(categories,k)["path"])
-              if k in categories and categories[k].get("parent_id") and role(categories[k],categories) == "expense"
+              if k in categories and categories[k].get("parent_id") and role(categories[k], categories) in ("expense", "income")
               else categories[k]["name"] if k in categories else k or "Sense categoria" for k in keys]
     table_rows = []
     for key, label in zip(keys, labels):
         actual = data["actual"].get(key, ZERO) if observed else None
         limit = lines.get(key)
+        kind = classification(key)
+        if kind == "income":
+            # Income is a target, not a spending limit.
+            variance = actual - limit if observed and limit is not None else None
+            state = "Ingressos" if variance is None else f"Ingressos · {variance:+.2f} respecte del previst"
+            table_rows.append([label, money(limit), money(actual), "—", "—", state])
+            continue
+        if kind != "expense":
+            table_rows.append([label, money(limit), "—", "—", "—", "Exclòs"])
+            continue
         remaining = limit - actual if observed and limit is not None else None
         utilization = f"{actual * 100 / limit:.1f}%" if observed and limit else "—"
         state = ("Excedit" if remaining is not None and remaining < 0 else

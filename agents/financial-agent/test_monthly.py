@@ -10,7 +10,7 @@ from uuid import uuid4
 import pyarrow as pa
 from deltalake import DeltaTable, write_deltalake
 
-from budgets import BUDGET_SCHEMA, find_budget, save_budget
+from budgets import BUDGET_SCHEMA, MONTHLY_SCHEMA, find_budget, save_budget
 from categories import CATEGORY_SCHEMA
 from financial_goals import rows
 from financial_ids import uuid7
@@ -139,3 +139,52 @@ class MonthlyTests(unittest.TestCase):
         self.assertIn("saldo 20.00", summary)
         self.assertIn("Despeses / Food / Market", [r[0] for r in table["rows"]])
         self.assertNotIn("Travel", [r[0] for r in table["rows"]])
+
+    def test_income_line_and_expense_budget_are_separate(self):
+        from categories import migrate
+        migrate(self.root, {self.ids["Salary"]: "income", self.ids["Food"]: "expense",
+                            self.ids["Transfer"]: "transfer"}, 0)
+        now = datetime.now(timezone.utc)
+        record = dict(budget_id=uuid7(now), period_start=date(2031, 12, 1), period_end=date(2031, 12, 31),
+                      currency="EUR", name="December", status="draft", created_at=now, updated_at=now,
+                      expected_income=Decimal("6000"), planned_savings=Decimal("-7955"),
+                      lines=[dict(category_id=self.ids[k], planned=Decimal(v))
+                             for k, v in [("Salary", "6000"), ("Market", "7955"), ("Transfer", "0")]])
+        write_deltalake(str(self.root / "budgets"), pa.Table.from_pylist([record], schema=MONTHLY_SCHEMA))
+        for name, value in [("Salary", "6105.58"), ("Salary", "-1"), ("Market", "-8950"),
+                            ("Market", "10"), ("Transfer", "750")]:
+            self.add(name, value, "2031-12-01")
+        self.write()
+        _, table = report(self.root, "desembre", today=self.today)
+        metrics = {m["label"]: m["value"] for m in table["urn:ermes:workspace:v1"]["components"]
+                   if m["type"] == "metric"}
+        self.assertEqual(metrics["Ingressos registrats"], "6104.58")
+        self.assertEqual(metrics["Despeses registrades"], "8940.00")
+        self.assertEqual(metrics["Saldo registrat"], "-2835.42")
+        self.assertEqual(metrics["Despeses previstes"], "7955.00")
+        self.assertEqual(metrics["Estalvi previst"], "-1955.00")
+        by_name = {r[0]: r[1:] for r in table["rows"]}
+        self.assertEqual(by_name["Ingressos / Salary"][:4], ["6000.00", "6104.58", "—", "—"])
+        self.assertIn("+104.58", by_name["Ingressos / Salary"][-1])
+
+    def test_inherited_sign_applies_once_to_roots_children_and_history(self):
+        from categories import hierarchy, migrate, mutate
+        migrate(self.root, {self.ids["Salary"]: "income", self.ids["Food"]: "expense"}, 0)
+        roots = {n["classification"]: n["key"] for n in hierarchy(self.root)["items"]
+                 if not n["parent"] and n["classification"]}
+        self.ids.update(roots)
+        for key, value in [("income", "10"), ("Salary", "100"), ("expense", "-5"), ("Market", "-20")]:
+            self.add(key, value)
+        self.write()
+        summary, table = report(self.root, "novembre", today=self.today)
+        self.assertIn("Ingressos 110.00, despeses 25.00", summary)
+        self.assertEqual({r[0]:r[2] for r in table["rows"]}["Ingressos"], "10.00")
+        for kind in ("expense", "income"):
+            mutate(self.root, hierarchy(self.root)["revision"], "toggle", roots[kind], {})
+        summary, table = report(self.root, "novembre", today=self.today)
+        self.assertIn("Ingressos -110.00, despeses -25.00", summary)
+        _, plan = report(self.root, "desembre", True, self.today)
+        entries = plan["urn:ermes:worksheet:v1"]["entries"]
+        market = next(e for e in entries if e["key"] == self.ids["Market"])
+        self.assertEqual(market["history"]["2031-11"], "-20.00")
+        self.assertEqual(DeltaTable(str(self.root / "journal_entries")).version(), 0)

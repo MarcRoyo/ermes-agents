@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 from pydantic import BaseModel
 
-from categories import impact
+from categories import ROOTS, impact
 from data_selection_client import DataSelectionError, update_journal_categories
 from financial_ids import uuid7
 
@@ -32,7 +32,9 @@ def manager(envelope=None, request=None):
 
 def render(items, revision, message="", request=None):
     nodes, rows = [], []
-    ready = any(item["classification"] for item in items)
+    ready = {i["classification"] for i in items if not i["parent"] and i["active"] and i["classification"]} == ROOTS.keys()
+    items = sorted(items, key=lambda i: (not i["classification"], bool(i["parent"])))
+    by_id = {i["key"]: i for i in items}
     for item in items:
         key, kind = item["key"], item["classification"]
         state = "Activa" if item["active"] else "Arxivada"
@@ -42,28 +44,65 @@ def render(items, revision, message="", request=None):
             entries = sum(c["dependencies"].get("assentaments", 0) for c in descendants)
             counts += f" · Subarbre: {len(descendants)} descendents amb {entries} assentaments"
         role = kind or "Pendent de classificació"
+        inverted = item.get("invert_sign")
+        if inverted is not None:
+            state += " · Signe " + ("invertit" if inverted else "original")
+            if item["parent"]:
+                state += " (heretat)"
+            else:
+                state += " · Afecta tota la branca i tots els mesos. El diari no canvia."
         rows.append([item["path"], role, state, counts, item["description"]])
         actions, destinations = {}, []
-        if kind and item["active"]:
-            actions["create"] = "Crear subcategoria de"
+        unavailable = {}
+        hint = ""
+        if ready and kind and item["active"]:
+            actions["create"] = "Crear subcategoria de" if item["parent"] else "Crear categoria sota"
+        else:
+            unavailable["create"] = "Crear subcategoria"
+            hint = "Cal una categoria superior activa i classificada."
+        if not ready:
+            hint = "Demana a l’administrador que inicialitzi Ingressos, Despeses i Transferències amb la migració sense assignacions. Després actualitza l’espai."
+        elif kind and not item["parent"]:
+            hint = "Arrel protegida. Pots crear categories a sota."
+            if inverted is not None:
+                actions["toggle"] = "Conservar el signe original de" if inverted else "Invertir el signe de"
         if ready and (item["parent"] or not kind):
             actions["edit"] = "Editar"
             destinations = [
                 d["key"]
                 for d in items
-                if kind
-                and d["classification"] == kind
+                if d["classification"] and (not kind or d["classification"] == kind)
                 and d["active"]
                 and key not in d["ancestors"]
                 and d["key"] not in (key, item["parent"])
             ]
             if destinations:
-                actions["move"] = "Moure a un altre grup"
+                if kind:
+                    actions["move"] = "Canviar el pare de"
+                else:
+                    actions["assign"] = "Classificar"
+                    hint = "Tria un pare per classificar aquesta branca. Es conservaran els identificadors i les referències."
+            else:
+                unavailable["move"] = "Canviar el pare"
+                hint = "No hi ha cap altre pare actiu compatible."
+            refs = item["dependencies"]
             if item["active"]:
-                actions["archive"] = "Arxivar"
+                if (refs.get("regles actives") or refs.get("línies de pressupost")
+                        or any(c["active"] for c in descendants)):
+                    unavailable["archive"] = "Arxivar"
+                    hint += " Per arxivar, revisa els fills actius, les regles actives i les línies de pressupost."
+                else:
+                    actions["archive"] = "Arxivar"
+            elif any(not by_id[k]["active"] for k in item["ancestors"]):
+                unavailable["restore"] = "Restaurar"
+                hint += " Restaura primer les categories superiors."
             else:
                 actions["restore"] = "Restaurar"
+            if refs:
+                hint += " Les dependències impedeixen eliminar la categoria."
             actions["delete"] = "Eliminar"
+        else:
+            unavailable.update(edit="Editar", move="Canviar el pare", archive="Arxivar", delete="Eliminar")
         nodes.append(
             dict(
                 key=key,
@@ -72,6 +111,9 @@ def render(items, revision, message="", request=None):
                 path=item["path"],
                 description=item["description"],
                 detail=f"{role} · {state} · {counts}",
+                group="Pendents de classificació" if ready and not kind and not item["parent"] else None,
+                unavailable=unavailable,
+                hint=hint,
                 actions=actions,
                 destinations=destinations,
             )
@@ -110,6 +152,8 @@ def render(items, revision, message="", request=None):
     sheet = dict(
         mode="save",
         skill="manage_categories",
+        refresh_skill="list_categories",
+        refresh_label="Actualitzar les categories",
         scope="categories",
         label=title,
         currency="—",
