@@ -106,6 +106,9 @@ def save_budget(root: Path, fields: dict, identifier: str, original_version: str
             budget.update(lines=previous["lines"], scope=previous["scope"], source=previous["source"])
         if budget["status"] in ("draft", "approved") and any(
             b["budget_id"] != str(uid) and (b.get("lines") is not None or lines is not None)
+            # Editing an existing plan can coexist with unallocated draft headers.
+            and not (previous and budget.get("lines") is not None and b["status"] == "draft"
+                     and b.get("lines") is None)
             and overlaps(b, budget["period_start"], budget["period_end"], budget["currency"]) for b in records
         ):
             raise ValueError("Ja hi ha un pressupost per a aquest període. Torna a obrir el planificador.")

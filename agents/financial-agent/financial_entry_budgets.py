@@ -3,6 +3,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+import monthly
 from budgets import STATUSES, find_budget, prepare_budget, save_budget
 from financial_entry_common import CANCEL_COMMANDS, CONFIRM_COMMANDS, command_text, decode_extraction
 from financial_ids import uuid7
@@ -17,7 +18,8 @@ def extract_budget(text, fields, editing):
         # Keep punctuation and month names inside quoted budget names verbatim.
         quoted = r"""(?:"[^"]+"|'[^']+'|«[^»]+»|“[^”]+”|‘[^’]+’)"""
         named_edit = re.fullmatch(
-            rf"(?:(?:vull|voldria) )?(?:modificar?|editar?) el pressupost ({quoted})"
+            r"(?:(?:vull|voldria) )?(?:revisar? i )?(?:modificar?|editar?) el pressupost"
+            rf"(?: existent)?(?: que es diu)? ({quoted})"
             rf"(?: (?:perqu[èe] es digui|per dir-se|i anomenar-lo) ({quoted}))?[.!?]?",
             text.strip(), re.IGNORECASE,
         )
@@ -93,6 +95,10 @@ def budget_turn(root: Path, text: str, draft: dict | None, editing: bool):
     fields.update(changes)
     draft["fields"] = fields
     if editing and fields == draft["original"]:
+        period = fields["period_start"][:7]
+        if (fields["status"] == "draft" and fields.get("currency", monthly.currency()) == monthly.currency()
+                and tuple(d.isoformat() for d in monthly.bounds(period)) == (fields["period_start"], fields["period_end"])):
+            return monthly.report(root, period, planning=True, budget_id=draft["budget_id"])
         return f"Què vols modificar del pressupost «{fields['name']}»?", update
     try:
         budget = prepare_budget(fields)

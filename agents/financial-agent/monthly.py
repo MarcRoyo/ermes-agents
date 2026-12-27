@@ -200,6 +200,9 @@ def applicable(categories):
 def existing(records, period):
     start, end = bounds(period)
     matching = [b for b in records if overlaps(b, start, end, currency())]
+    # A category plan takes precedence over unallocated draft headers.
+    if any(b.get("lines") is not None for b in matching):
+        matching = [b for b in matching if b.get("lines") is not None or b["status"] != "draft"]
     if not matching:
         matching = [b for b in records if b["status"] == "closed" and b["period_start"] == start
                     and b["period_end"] == end and b["currency"] == currency()
@@ -216,6 +219,21 @@ def lines_of(record):
     return {line["category_id"]: line["planned"] for line in (record or {}).get("lines") or []}
 
 
+def selected_month(records, period, identifier):
+    if not identifier:
+        return existing(records, period)
+    start, end = bounds(period)
+    record = next((b for b in records if b["budget_id"] == identifier), None)
+    if (not record or (record["period_start"], record["period_end"]) != (start, end)
+            or record["currency"] not in (None, currency()) or (record.get("scope") or "global") != "global"):
+        raise ValueError("El pressupost no correspon al mes o a la divisa del planificador.")
+    return record, None
+
+
+def saved_categories(record, categories):
+    return {key for key in lines_of(record) if categories.get(key, {}).get("is_active")}
+
+
 def save_month(root, form):
     period = form["period"]
     start, end = bounds(period)
@@ -229,22 +247,25 @@ def save_month(root, form):
     with (root / ".categories.lock").open("a") as lock:
         flock(lock, LOCK_EX)
         categories = {c["id"]: c for c in rows(root, "categories")}
-        allowed = {c["id"] for c in applicable(categories)}
-        record, conflict = existing(rows(root, "budgets"), period)
+        expense_keys = {c["id"] for c in applicable(categories)}
+        # Named workspaces bind the ID and version together in the signed preset.
+        identifier, _, version = form["revision"].rpartition("|")
+        record, conflict = selected_month(rows(root, "budgets"), period, identifier)
+        allowed = expense_keys | saved_categories(record, categories)
         if conflict or (record and record["status"] != "draft"):
             raise ValueError(conflict or "El pressupost aprovat és de només lectura.")
-        if (record["updated_at"].isoformat() if record else "") != form["revision"]:
+        if (record["updated_at"].isoformat() if record else "") != version:
             raise ValueError("Revisió caducada. Torna a obrir el planificador.")
         values = form["values"]
         if not values.keys() <= allowed or not lines_of(record).keys() <= allowed:
             raise ValueError("Categories inactives o desconegudes. Revisa el pressupost.")
         lines = [dict(category_id=str(UUID(key)), planned=parse(value)) for key, value in values.items()]
-        expenses = sum((item["planned"] for item in lines), ZERO)
+        expenses = sum((item["planned"] for item in lines if item["category_id"] in expense_keys), ZERO)
         uid = record["budget_id"] if record else uuid7(datetime.now(timezone.utc))
         fields = dict(name=record["name"] if record else f"Pressupost {period}",
                       currency=currency(), period_start=start.isoformat(), period_end=end.isoformat(),
                       expected_income=income, planned_savings=amount(income - expenses), status="draft")
-        save_budget(root, fields, uid, form["revision"] or None, lines=lines, source="monthly_planner.v1")
+        save_budget(root, fields, uid, version or None, lines=lines, source="monthly_planner.v1")
     return uid, income, expenses
 
 
@@ -255,12 +276,14 @@ def category_sql(period, key):
             f"AND operation_date <= DATE '{end}' AND currency = '{currency()}' AND {where}")
 
 
-def report(root, message, planning=False, today=None, saved=None):
+def report(root, message, planning=False, today=None, saved=None, budget_id=None):
     today = today or local_date()
     period = resolve_period(message, today)
     categories = {c["id"]: c for c in sorted(rows(root, "categories"), key=lambda c: (c["sort_order"], c["name"]))}
     records = rows(root, "budgets")
-    record, conflict = existing(records, period)
+    if saved:
+        budget_id = saved[0]
+    record, conflict = selected_month(records, period, budget_id)
     data = ledger(root, period, categories, today)
     lines = lines_of(record)
     code = currency()
@@ -328,13 +351,18 @@ def report(root, message, planning=False, today=None, saved=None):
         periods = [prior(period, i) for i in range(1, 13)]
         presets = {}
         editable = {c["id"] for c in entries}
+        expense_keys = editable.copy()
+        extras = saved_categories(record, categories) - editable
+        entries.extend(c for c in categories.values() if c["id"] in extras)
+        editable.update(extras)
         for b in records:
             month = b["period_start"].isoformat()[:7]
-            current, problem = existing(records, month)
+            target = budget_id if month == period else None
+            current, problem = selected_month(records, month, target)
             if not current and not problem:
                 continue
             presets[month] = dict(
-                revision=current["updated_at"].isoformat() if current else "",
+                revision=(f"{target}|" if target else "") + current["updated_at"].isoformat() if current else "",
                 status=problem or f'{current["status"]} · {current["name"]}',
                 locked=bool(problem or current["status"] != "draft" or lines_of(current).keys() - editable),
                 input=money(current["expected_income"]) if current and current["expected_income"] is not None else "",
@@ -352,9 +380,9 @@ def report(root, message, planning=False, today=None, saved=None):
             label="Desar esborrany", skill="edit_budget", mode="save", presets=presets,
             periods=periods, complete=data["complete"], input_label="Ingressos previstos",
             total_label="Despeses previstes", difference_label="Estalvi previst",
-            entries=[dict(key=c["id"], label=c["name"], average=average(c["id"]),
+            entries=[dict(key=c["id"], label=c["name"], counts_as_expense=c["id"] in expense_keys, average=average(c["id"]),
                           history={m: historical(c["id"], m) for m in periods}) for c in entries])
-        summary = (f"{title} · {status}. {len(entries)} categories de despesa. "
+        summary = (f"{title} · {status}. {len(entries)} categories. "
                    "Revisa els imports abans de desar l’esborrany.")
     if saved:
         uid, entered, total = saved

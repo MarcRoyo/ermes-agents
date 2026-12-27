@@ -47,6 +47,31 @@ class MonthlyTests(unittest.TestCase):
     def write(self):
         write_deltalake(str(self.root / "journal_entries"), pa.Table.from_pylist(self.entries, schema=JOURNAL_SCHEMA))
 
+    def test_named_workspace_updates_only_selected_draft(self):
+        from financial_entry_budgets import budget_turn
+
+        for name in ("Other", "Target"):
+            uid = uuid7(datetime.now(timezone.utc))
+            save_budget(self.root, dict(name=name, period_start="2031-11-01", period_end="2031-11-30"), uid)
+        other = find_budget(self.root, "Other")
+        def open_target():
+            _, table = budget_turn(self.root, "Modifica el pressupost 'Target'", None, True)
+            sheet = table["urn:ermes:worksheet:v1"]
+            self.assertIn(self.ids["Travel"], sheet["keys"])
+            return sheet["presets"]["2031-11"]
+        preset = open_target()
+        self.assertFalse(preset["locked"])
+        form = dict(self.form, revision=preset["revision"])
+        self.assertEqual(save_month(self.root, form)[0], uid)
+        preset = open_target()
+        self.assertEqual(preset["values"], self.form["values"])
+        self.assertEqual(preset["input"], "1000.00")
+        save_month(self.root, dict(form, revision=preset["revision"], values={self.ids["Market"]: "70"}))
+        self.assertEqual(open_target()["values"][self.ids["Market"]], "70.00")
+        self.assertEqual(find_budget(self.root, "Other"), other)
+        with self.assertRaises(ValueError):
+            save_month(self.root, form)
+
     def test_compare(self):
         save_month(self.root, self.form)
         for key, value in [("Market", "-55"), ("Market", "5"), ("Salary", "500"),
@@ -166,6 +191,18 @@ class MonthlyTests(unittest.TestCase):
         by_name = {r[0]: r[1:] for r in table["rows"]}
         self.assertEqual(by_name["Ingressos / Salary"][:4], ["6000.00", "6104.58", "—", "—"])
         self.assertIn("+104.58", by_name["Ingressos / Salary"][-1])
+        _, plan = report(self.root, "2031-12", True, self.today, budget_id=record["budget_id"])
+        sheet = plan["urn:ermes:worksheet:v1"]
+        preset = sheet["presets"]["2031-12"]
+        self.assertFalse(preset["locked"])
+        self.assertEqual(len(preset["values"]), 3)
+        self.assertEqual({e["key"] for e in sheet["entries"] if not e["counts_as_expense"]},
+                         {self.ids["Salary"], self.ids["Transfer"]})
+        preset["values"][self.ids["Market"]] = "5000"
+        _, _, expenses = save_month(self.root, dict(self.form, period="2031-12", input=preset["input"],
+                                                   revision=preset["revision"], values=preset["values"]))
+        self.assertEqual(expenses, Decimal("5000"))
+        self.assertEqual(len(find_budget(self.root, "December")["lines"]), 3)
 
     def test_inherited_sign_applies_once_to_roots_children_and_history(self):
         from categories import hierarchy, migrate, mutate

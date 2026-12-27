@@ -75,6 +75,18 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(find_budget(self.root, "activitats")["name"], "activitats")
 
     @patch("financial_entry_budgets.complete_question", side_effect=AssertionError("Unexpected LLM"))
+    def test_review_named_budget(self, model):
+        from financial_entry_budgets import budget_turn
+
+        save_budget(self.root, dict(self.fields, name="gener 2027"), self.key)
+        for quoted in ("'gener 2027'", '"gener 2027"'):
+            text = f"Revisa i modifica el pressupost existent que es diu {quoted}"
+            reply, update = budget_turn(self.root, text, None, True)
+            sheet = update["urn:ermes:worksheet:v1"]
+            self.assertEqual(sheet["period"], "2027-01")
+            self.assertTrue(sheet["presets"]["2027-01"]["revision"].startswith(self.key + "|"))
+
+    @patch("financial_entry_budgets.complete_question", side_effect=AssertionError("Unexpected LLM"))
     def test_rename_existing_budget(self, model):
         from financial_entry_budgets import budget_turn
 
