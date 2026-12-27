@@ -98,7 +98,10 @@ def budget_turn(root: Path, text: str, draft: dict | None, editing: bool):
         period = fields["period_start"][:7]
         if (fields["status"] == "draft" and fields.get("currency", monthly.currency()) == monthly.currency()
                 and tuple(d.isoformat() for d in monthly.bounds(period)) == (fields["period_start"], fields["period_end"])):
-            return monthly.report(root, period, planning=True, budget_id=draft["budget_id"])
+            summary, table = monthly.report(root, period, planning=True, budget_id=draft["budget_id"])
+            # Release the pending chat edit so the router can register and submit the worksheet.
+            table["draft"] = None
+            return summary, table
         return f"Què vols modificar del pressupost «{fields['name']}»?", update
     try:
         budget = prepare_budget(fields)

@@ -81,7 +81,9 @@ class BudgetTests(unittest.TestCase):
         save_budget(self.root, dict(self.fields, name="gener 2027"), self.key)
         for quoted in ("'gener 2027'", '"gener 2027"'):
             text = f"Revisa i modifica el pressupost existent que es diu {quoted}"
-            reply, update = budget_turn(self.root, text, None, True)
+            pending = {"fields": {}, "budget_id": "previous", "version": "old"}
+            reply, update = budget_turn(self.root, text, pending, True)
+            self.assertIsNone(update["draft"])
             sheet = update["urn:ermes:worksheet:v1"]
             self.assertEqual(sheet["period"], "2027-01")
             self.assertTrue(sheet["presets"]["2027-01"]["revision"].startswith(self.key + "|"))
