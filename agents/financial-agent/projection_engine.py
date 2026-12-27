@@ -127,6 +127,15 @@ def validate(p):
             raise ValueError("Taxa anual entre −50% i 100%, fins a sis decimals percentuals.")
 
 
+def growth_factor(ctx, rate, months):
+    return ctx.power(1 + rate, months / 12)
+
+
+def price_months(ref, day):
+    return ((day.year-ref.year)*12 + day.month-ref.month
+            + D(day.day)/end_of_month(day).day - D(ref.day)/end_of_month(ref).day)
+
+
 def project(p: Projection) -> Result:
     with localcontext(CONTEXT) as ctx:
         validate(p)
@@ -139,9 +148,7 @@ def project(p: Projection) -> Result:
             if (p.inflation is None or ref > start or (start.year-ref.year)*12 + start.month-ref.month > 600):
                 raise ValueError("Revisa la data de referència de la inflació (màxim 600 mesos anteriors).")
             # Serial calendar-month coordinate, with each month-end an integer.
-            months = ((start.year-ref.year)*12 + start.month-ref.month
-                      + D(start.day)/end_of_month(start).day - D(ref.day)/end_of_month(ref).day)
-            threshold *= ctx.power(1 + p.inflation, months / 12)
+            threshold *= growth_factor(ctx, p.inflation, price_months(ref, start))
         initial = Point(start, pool.opening, D(0), D(0), pool.opening, threshold)
         points = [initial]
         factors = {}
@@ -157,7 +164,7 @@ def project(p: Projection) -> Result:
             day = goal.deadline if cursor < goal.deadline < last else last
             elapsed = D((day - cursor).days) / last.day
             if elapsed not in factors:
-                factors[elapsed] = tuple(ctx.power(1 + rate, elapsed / 12)
+                factors[elapsed] = tuple(growth_factor(ctx, rate, elapsed)
                                          for rate in (p.annual_return, p.inflation or D(0)))
             factor, index = factors[elapsed]
             due = day == last

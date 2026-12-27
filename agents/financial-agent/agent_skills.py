@@ -30,6 +30,17 @@ PATRIMONY_VIEWS = ("assets", "liabilities", "brokerage", "managed", "institution
 
 
 AGENT_SKILLS = [
+    AgentSkill(id="financial_baselines",name="Approved financial strategies",
+        description="Inspect active and historical financial baselines or begin explicit approval, replacement or termination review.",
+        tags=["finance","planning","requires:signed-context"],
+        examples=['Vull aprovar aquest pla financer.', "Mostra'm el meu pla financer aprovat.", 'Quina és la meva estratègia financera actual?', "Mostra'm les versions aprovades del meu pla financer.", 'Vull substituir el pla financer actual per aquesta nova versió.', 'Quines previsions vaig aprovar inicialment?', 'Quiero aprobar este plan financiero.', 'Muéstrame mi estrategia financiera aprobada.', 'Compara las versiones aprobadas de mi plan financiero.', 'Quiero sustituir el plan financiero actual.', 'Approve this financial plan.', 'Show my approved financial strategy.', 'Show my original financial baseline.', 'Compare my approved financial plans.', 'Replace my active financial baseline.', 'Terminate my approved baseline.', 'Show my approved baseline rather than a new forecast.', 'Show my historical approved strategies.']),
+    AgentSkill(id="list_financial_plans",name="Coordinated financial plans",
+        description="Create, inspect and compare multi-goal long-term drafts with dated expenditure, protected reserves, transfers and changing capacity.",
+        tags=["finance","planning","requires:signed-context"],
+        examples=['Vull crear un pla financer a llarg termini.', 'Vull planificar tots els meus objectius financers.', "Mostra'm els meus plans financers.", 'Podré assolir tots aquests objectius alhora?', 'Compara aquests dos plans financers.', 'Quiero crear un plan financiero a largo plazo.', 'Quiero planificar conjuntamente mis objetivos financieros.', 'Compara mis planes financieros.', 'Create a long-term financial plan.', 'Can I fund all these financial goals simultaneously?', 'Show my financial plans.', 'Compare these financial strategies.',
+            'Schedule dated expenditure in my financial plan.', 'Will spending consume capital in my coordinated plan?', 'Redistribute contributions across my financial plan.', 'Protect a reserve in my financial plan.', 'Check future capacity deficits in my financial plan.']),
+    AgentSkill(id="manage_financial_plans",name="Confirm financial plan changes",
+        description="Signed draft plan mutations only.",tags=["finance","contextual-only"],examples=[]),
     AgentSkill(id="financial_planning_resources",name="Planning resources and contribution capacity",
         description="Inspect funding limits, monthly capacity, overlap and simultaneous allocations across goals.",
         tags=["finance","planning","requires:signed-context"],
@@ -375,7 +386,7 @@ _INPUTS = {
     ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID: [dict(field, verbatim=True) for field in (_RECORD, _CATEGORY)],
 }
 _DRAFTS = {CREATE_BUDGET, EDIT_BUDGET, CREATE_FINANCIAL_GOAL, FINANCIAL_ENTRY, EDIT_FINANCIAL_RECORD}
-_WRITES = _DRAFTS | {"save_planning_context", "manage_financial_simulations", MANAGE_CATEGORIES, ADD_CATEGORY, IMPORT_ATTACHED_FILE, AUTO_CATEGORIZE_JOURNAL_ENTRIES,
+_WRITES = _DRAFTS | {"manage_financial_plans", "save_planning_context", "manage_financial_simulations", MANAGE_CATEGORIES, ADD_CATEGORY, IMPORT_ATTACHED_FILE, AUTO_CATEGORIZE_JOURNAL_ENTRIES,
                      ASSIGN_JOURNAL_CATEGORY_BY_SELECTION, ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID}
 _EXCLUSIONS = {
     "project_financial_goal": ["Current goal status", "Monthly budget monitoring", "Current investment valuation"],
