@@ -103,3 +103,31 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(payload[gp.SHEET]["mode"], "calculate")
         self.assertEqual(payload[gp.SHEET]["keys"], [self.uid])
         self.assertEqual(rows(self.root, "financial_goals"), [self.before])
+
+    def test_saved_snapshot_refresh_and_unsupported_policy(self):
+        import simulations as sim
+        g = gp.lookup(self.uid)[0]
+        fields = gp.fields(g,self.today)
+        values = {f["key"]:f["value"] for f in fields}
+        values.update(opening="10",monthly="15",deadline="2027-01-31",rate="3",
+                      basis="current_purchasing_power",inflation="2",months="24",confirmed="yes",currency="EUR")
+        r = gp.project(gp.normalize(g,values,fields))
+        _,table = sim.workspace(g,[dict(f,value=values[f["key"]]) for f in fields],{},r)
+        config = json.loads(table[gp.SHEET]["binding"])["config"]
+        item = dict(config=config,id=self.uid,revision=1,name="Example",status="active")
+        self.goal.update(target_value="650", target_date="2027-02-28")
+        _,old = sim.reopen(item)
+        self.assertEqual(old["rows"],table["rows"])
+        self.assertIn("500",str(old[gp.SHEET]["notes"]))
+        self.assertFalse(any(c["mode"]=="save" for c in old[gp.SHEET]["commands"]))
+        _,new = sim.reopen(item,"2026-03-31")
+        draft = {f["key"]:f["value"] for f in new[gp.SHEET]["fields"]}
+        self.assertEqual((draft["target"],draft["reference"],draft["confirmed"]),("650","2026-01-31",""))
+        self.assertEqual(config["inputs"]["start"],"2026-01-31")
+        config.update(policy="unavailable")
+        _,old = sim.reopen(item)
+        self.assertFalse(old["rows"])
+        self.assertIn("resum històric",str(old[gp.SHEET]["notes"]))
+        self.goal.update(target_currency="USD")
+        with self.assertRaises(ValueError):
+            sim.reopen(item,"2026-03-31")

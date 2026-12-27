@@ -47,6 +47,7 @@ class Projection:
     inflation: Decimal | None = None
     financial_data_cutoff: date | None = None
     policy: str = POLICY
+    inflation_reference: date | None = None
 
     def normalized(self):
         def encode(value):
@@ -54,7 +55,10 @@ class Projection:
                 return format(value.normalize(), "f") if value else "0"
             return value.isoformat()
         with localcontext(CONTEXT):
-            return json.dumps(asdict(self), default=encode, sort_keys=True, separators=(",", ":"))
+            fields = asdict(self)
+            if self.inflation_reference is None:
+                del fields["inflation_reference"]  # Keep the canonical v1 byte stream.
+            return json.dumps(fields, default=encode, sort_keys=True, separators=(",", ":"))
 
 
 @dataclass(frozen=True)
@@ -91,7 +95,8 @@ def end_of_month(day, shift=0):
 
 
 def validate(p):
-    if (p.policy != POLICY or any(len(group) != 1 for group in (p.goals, p.pools, p.allocations))
+    expected = POLICY if p.inflation_reference is None else "calendar-eom/2"
+    if (p.policy != expected or any(len(group) != 1 for group in (p.goals, p.pools, p.allocations))
             or p.financial_data_cutoff is not None):
         raise ValueError("Només s’admet un objectiu i una aportació manual.")
     goal, pool, allocation = p.goals[0], p.pools[0], p.allocations[0]
@@ -128,13 +133,22 @@ def project(p: Projection) -> Result:
         goal, pool, payment = p.goals[0], p.pools[0], p.allocations[0].monthly
         start = p.calculation_date
         stop = end_of_month(start, p.horizon_months)
-        initial = Point(start, pool.opening, D(0), D(0), pool.opening, goal.amount)
+        threshold = goal.amount
+        if p.inflation_reference is not None:
+            ref = p.inflation_reference
+            if (p.inflation is None or ref > start or (start.year-ref.year)*12 + start.month-ref.month > 600):
+                raise ValueError("Revisa la data de referència de la inflació (màxim 600 mesos anteriors).")
+            # Serial calendar-month coordinate, with each month-end an integer.
+            months = ((start.year-ref.year)*12 + start.month-ref.month
+                      + D(start.day)/end_of_month(start).day - D(ref.day)/end_of_month(ref).day)
+            threshold *= ctx.power(1 + p.inflation, months / 12)
+        initial = Point(start, pool.opening, D(0), D(0), pool.opening, threshold)
         points = [initial]
         factors = {}
         # A partial period uses actual days divided by days in its calendar month.
         # Split the deadline month once, without crediting its contribution early.
         cursor = start
-        balance, threshold = pool.opening, goal.amount
+        balance = pool.opening
         schedule = []
         while cursor < stop:
             last = end_of_month(cursor)

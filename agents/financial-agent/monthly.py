@@ -14,7 +14,7 @@ from categories import resolve
 from budgets import overlaps, save_budget
 from financial_goals import amount, rows
 from financial_ids import uuid7
-from journal_query import CATALAN_MONTHS, local_date
+
 
 ZERO = Decimal("0.00")
 PERIOD = re.compile(r"[1-9][0-9]{3}-(?:0[1-9]|1[0-2])")
@@ -42,6 +42,7 @@ def bounds(period):
 
 
 def resolve_period(message, today):
+    from journal_query import CATALAN_MONTHS
     explicit = re.search(r"\b\d{4}-\d{2}\b", message)
     if explicit:
         bounds(explicit[0])
@@ -115,6 +116,7 @@ def ledger(root, period, categories, today):
     excluded = defaultdict(lambda: ZERO)
     imports = {r["import_id"] for r in rows(root, "data_imports") if r["status"] == "completed"
                and not r.get("rejected_records") and not r.get("conflicting_records")}
+    issues = defaultdict(set)
     seen, fingerprints, incomplete = set(), set(), set()
     accounts = defaultdict(set)
     policies = reporting_policy(categories)
@@ -138,6 +140,7 @@ def ledger(root, period, categories, today):
                 month = op.isoformat()[:7]
                 value = r.get("amount")
                 if r.get("currency") != code or value is None:
+                    issues[month].add("divisa o import")
                     skipped += month == period
                     incomplete.add(month)
                     continue
@@ -154,6 +157,7 @@ def ledger(root, period, categories, today):
                     incomplete.add(month)
                 if r.get("import_id") not in imports or not r.get("account_number"):
                     incomplete.add(month)
+                    issues[month].add("importació o compte")
                     missing += month == period
                 accounts[r.get("account_number")].add(op)
                 history.setdefault(month, defaultdict(lambda: ZERO))
@@ -161,6 +165,8 @@ def ledger(root, period, categories, today):
                     latest = max(latest, r["imported_at"]) if latest else r["imported_at"]
                 key = r.get("category_id")
                 kind, inverted = policies.get(key, ("uncategorized", None))
+                if kind in ("uncategorized", "unresolved"):
+                    issues[month].add("classificació")
                 if kind not in ("income", "expense"):
                     if month == period:
                         excluded[kind] -= value
@@ -188,7 +194,7 @@ def ledger(root, period, categories, today):
     if latest and (min(end, today) - latest.date()).days > 7:
         warnings.append("Dades possiblement desactualitzades")
     income = sum((v for k, v in actual.items() if policies[k][0] == "income"), ZERO)
-    return dict(income=income, policies=policies, actual=actual, history=history, complete=complete, excluded=dict(excluded),
+    return dict(issues=issues, income=income, policies=policies, actual=actual, history=history, complete=complete, excluded=dict(excluded),
                 coverage=" · ".join(warnings), version=version, latest=latest)
 
 
@@ -276,7 +282,21 @@ def category_sql(period, key):
             f"AND operation_date <= DATE '{end}' AND currency = '{currency()}' AND {where}")
 
 
+def planned_totals(record, lines, classification):
+    planned_income = record and record["expected_income"]
+    savings = record and record["planned_savings"]
+    if record and record.get("lines") is not None:
+        planned = sum((v for k, v in lines.items() if classification(k) == "expense"), ZERO)
+        # Older drafts may include income and transfer lines in their saved expense sum.
+        if planned_income is not None and any(classification(k) != "expense" for k in lines):
+            savings = planned_income - planned
+    else:
+        planned = planned_income - savings if planned_income is not None and savings is not None else None
+    return planned_income, planned, savings
+
+
 def report(root, message, planning=False, today=None, saved=None, budget_id=None):
+    from journal_query import local_date
     today = today or local_date()
     period = resolve_period(message, today)
     categories = {c["id"]: c for c in sorted(rows(root, "categories"), key=lambda c: (c["sort_order"], c["name"]))}
@@ -296,15 +316,7 @@ def report(root, message, planning=False, today=None, saved=None, budget_id=None
     if not observed:
         expenses = None
     balance = income - expenses if observed else None
-    planned_income = record and record["expected_income"]
-    savings = record and record["planned_savings"]
-    if record and record.get("lines") is not None:
-        planned = sum((v for k, v in lines.items() if classification(k) == "expense"), ZERO)
-        # Older drafts may include income and transfer lines in their saved expense sum.
-        if planned_income is not None and any(classification(k) != "expense" for k in lines):
-            savings = planned_income - planned
-    else:
-        planned = planned_income - savings if planned_income is not None and savings is not None else None
+    planned_income, planned, savings = planned_totals(record, lines, classification)
     status = conflict or (f'{record["status"]} · {record["budget_id"]}' if record else "Sense pressupost")
     if record and record.get("lines") is None:
         status += " · Sense detall per categoria"

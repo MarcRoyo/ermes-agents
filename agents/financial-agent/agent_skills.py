@@ -30,6 +30,17 @@ PATRIMONY_VIEWS = ("assets", "liabilities", "brokerage", "managed", "institution
 
 
 AGENT_SKILLS = [
+    AgentSkill(id="list_financial_simulations", name="Saved financial simulations",
+        description="Find, reopen or compare previously saved financial goal simulations.",
+        tags=["finance", "simulations", "requires:signed-context"],
+        examples=["Vull veure les meves simulacions financeres", "Obre la simulació que vaig guardar per als estudis universitaris",
+                  "Compara les simulacions del meu objectiu financer", "Vull recuperar la projecció que vaig guardar",
+                  "Quiero ver mis simulaciones financieras", "Abre la simulación que guardé", "Compara las proyecciones de este objetivo",
+                  "Show my saved financial simulations", "Open my previous financial projection",
+                  "Compare the scenarios for this financial goal"]),
+    AgentSkill(id="manage_financial_simulations", name="Confirmed simulation changes",
+        description="Only signed workspace actions. Use list_financial_simulations for interactive changes.",
+        tags=["finance", "contextual-only"], examples=[]),
     AgentSkill(id="project_financial_goal", name="Project a financial goal",
         description="Simulate future accumulation, deadline funding, inflation or required monthly contributions for one financial goal.",
         tags=["finance", "goals", "projection", "requires:signed-context"],
@@ -352,7 +363,7 @@ _INPUTS = {
     ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID: [dict(field, verbatim=True) for field in (_RECORD, _CATEGORY)],
 }
 _DRAFTS = {CREATE_BUDGET, EDIT_BUDGET, CREATE_FINANCIAL_GOAL, FINANCIAL_ENTRY, EDIT_FINANCIAL_RECORD}
-_WRITES = _DRAFTS | {MANAGE_CATEGORIES, ADD_CATEGORY, IMPORT_ATTACHED_FILE, AUTO_CATEGORIZE_JOURNAL_ENTRIES,
+_WRITES = _DRAFTS | {"manage_financial_simulations", MANAGE_CATEGORIES, ADD_CATEGORY, IMPORT_ATTACHED_FILE, AUTO_CATEGORIZE_JOURNAL_ENTRIES,
                      ASSIGN_JOURNAL_CATEGORY_BY_SELECTION, ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID}
 _EXCLUSIONS = {
     "project_financial_goal": ["Current goal status", "Monthly budget monitoring", "Current investment valuation"],

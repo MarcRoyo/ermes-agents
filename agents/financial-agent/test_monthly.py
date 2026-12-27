@@ -225,3 +225,69 @@ class MonthlyTests(unittest.TestCase):
         market = next(e for e in entries if e["key"] == self.ids["Market"])
         self.assertEqual(market["history"]["2031-11"], "-20.00")
         self.assertEqual(DeltaTable(str(self.root / "journal_entries")).version(), 0)
+
+
+class ReferenceTests(unittest.TestCase):
+    setUp = MonthlyTests.setUp
+    add = MonthlyTests.add
+    write = MonthlyTests.write
+
+    def test_budget_reference(self):
+        from projection_references import budget
+        categories = {c["id"]: c for c in rows(self.root, "categories")}
+        self.assertIsNone(budget(self.root,"2031-11",categories)["evidence"])
+        save_month(self.root,self.form)
+        e = budget(self.root,"2031-11",categories)["evidence"]
+        self.assertEqual(e["original"],"960.00")
+        self.assertIn("draft",e["warnings"])
+        self.assertIsNone(budget(self.root,"2031-10",categories)["evidence"])
+
+    def test_history_reference(self):
+        from projection_references import history
+        categories = {c["id"]: c for c in rows(self.root, "categories")}
+        self.assertIsNone(history(self.root,"3",categories,self.today)["evidence"])
+        write_deltalake(str(self.root/"data_imports"),pa.Table.from_pylist([dict(import_id="i",status="completed")]))
+        self.add("Salary","100","2031-11-01")
+        self.add("Market","-35","2031-11-30")
+        self.add("Transfer","-100")
+        self.add("Salary","500","2031-12-01")
+        self.add(None,"10","2031-10-01")
+        self.write()
+        for count in ("3","6","12"):
+            e = history(self.root,count,categories,self.today)["evidence"]
+            self.assertEqual(e["original"],"65.00")
+            self.assertIn("1/"+count,e["warnings"])
+            self.assertIn("classificació",e["warnings"])
+
+    def test_budget_limits(self):
+        from projection_references import budget
+        categories = {c["id"]: c for c in rows(self.root, "categories")}
+        save_month(self.root,self.form)
+        record, = rows(self.root,"budgets")
+        record.update(status="approved",expected_income=Decimal("40.00"))
+        record["lines"].append(dict(category_id=self.ids["Transfer"],planned=Decimal("100")))
+        records = [record]
+        with patch("projection_references.rows",return_value=records):
+            def observe():
+                return budget(self.root,"2031-11",categories)["evidence"]
+            self.assertEqual(observe()["original"],"0.00")
+            for changes in (dict(expected_income=None),dict(expected_income=Decimal("1")),
+                            dict(period_end=date(2031,12,31)),dict(lines=None)):
+                with patch.dict(record,changes):
+                    self.assertIsNone(observe())
+            records.append(dict(record,budget_id="conflict"))
+            self.assertIsNone(observe())
+
+    def test_zero_and_incomplete(self):
+        from projection_references import history
+        categories = {c["id"]: c for c in rows(self.root, "categories")}
+        write_deltalake(str(self.root/"data_imports"),pa.Table.from_pylist([dict(import_id="i",status="completed")]))
+        self.add("Market","-35","2031-11-01")
+        self.add("Market","35","2031-11-30")
+        self.add("Salary","100","2031-10-01")
+        self.entries[-1]["import_id"]="missing"
+        self.add("Salary","100","2031-10-31")
+        self.write()
+        e = history(self.root,"3",categories,self.today)["evidence"]
+        self.assertEqual(e["original"],"0.00")
+        self.assertIn("importació",e["warnings"])

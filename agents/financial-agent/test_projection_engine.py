@@ -74,3 +74,12 @@ class ProjectionTests(unittest.TestCase):
             ctx.prec = 10
             self.assertEqual(r, project(sample(rate=".0500")))
         self.assertNotEqual(r.fingerprint, project(sample()).fingerprint)
+
+    def test_separate_price_date(self):
+        p = sample(target="100", inflation=".02", end=day(2025,12,31))
+        self.assertNotIn("inflation_reference", p.normalized())
+        r = project(replace(p, policy="calendar-eom/2", inflation_reference=day(2023,12,31)))
+        self.assertEqual(round(r.deadline.target,2), D("104.04"))
+        self.assertEqual(round(r.points[0].target,2), D("102"))
+        with self.assertRaises(ValueError):
+            project(replace(p, inflation_reference=day(2023,12,31)))
