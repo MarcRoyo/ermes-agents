@@ -14,14 +14,14 @@ from financial_goals import rows
 WARNING = "Referència informativa. No acredita liquiditat, titularitat exclusiva ni capacitat d’aportació."
 
 
-def result(notes, amount=None, **source):
+def result(notes, amount=None, *, signed_surplus=False, **source):
     evidence = None
-    if amount is not None and amount >= 0:
+    if amount is not None and (signed_surplus or amount >= 0):
         evidence = dict(original=str(amount), **source)
     return dict(notes=[*notes, WARNING], evidence=evidence)
 
 
-def budget(root, period, categories):
+def budget(root, period, categories, *, signed_surplus=False):
     if not monthly.PERIOD.fullmatch(period):
         return result(["Indica un mes AAAA-MM."])
     record, conflict = monthly.existing(rows(root, "budgets"), period)
@@ -41,6 +41,7 @@ def budget(root, period, categories):
     return result(
         [label, f"Ingressos {income} · Despeses {expense} · Diferència {surplus}"],
         surplus,
+        signed_surplus=signed_surplus,
         source="budget_reference",
         identifier=record["budget_id"],
         revision=record["updated_at"].isoformat(),
@@ -50,7 +51,7 @@ def budget(root, period, categories):
     )
 
 
-def history(root, count, categories, today):
+def history(root, count, categories, today, *, signed_surplus=False):
     if count not in ("3", "6", "12"):
         raise ValueError("Invalid period")
     current = today.isoformat()[:7]
@@ -88,6 +89,7 @@ def history(root, count, categories, today):
     return result(
         notes,
         mean,
+        signed_surplus=signed_surplus,
         source="historical_surplus_reference",
         identifier="journal_entries",
         revision=str(data["version"]),
@@ -98,7 +100,7 @@ def history(root, count, categories, today):
     )
 
 
-def observe(root, body):
+def observe(root, body, *, signed_surplus=False):
     from simulation_contract import utc
 
     today = datetime.now(ZoneInfo(os.getenv("ERMES_TIMEZONE", "Europe/Madrid"))).date()
@@ -108,9 +110,9 @@ def observe(root, body):
             return result(["Divisa incompatible. No es fan conversions."])
         categories = {c["id"]: c for c in rows(root, "categories")}
         response = (
-            budget(root, body["period"], categories)
+            budget(root, body["period"], categories, signed_surplus=signed_surplus)
             if op == "budget"
-            else history(root, body["period"], categories, today)
+            else history(root, body["period"], categories, today, signed_surplus=signed_surplus)
         )
     else:
         if op == "valuation":
@@ -122,20 +124,23 @@ def observe(root, body):
     return response
 
 
-def valuation(root, goal, code, today):
+def valuation(root, goal, code, today, *, catalogue=None):
+    def records(name):
+        return catalogue[name] if catalogue is not None and name in catalogue else rows(root, name)
+
     asset = goal["scope_id"]
     unavailable = result(
         ["Font no identificada, composició ambigua o divisa incompatible. Introdueix el capital manualment."]
     )
     if goal["scope_type"] != "asset" or not asset:
         return unavailable
-    assets = [a for a in rows(root, "assets") if a["asset_id"] == asset]
+    assets = [a for a in records("assets") if a["asset_id"] == asset]
     if len(assets) != 1 or assets[0]["status"] != "active" or assets[0]["currency"] != code:
         return unavailable
-    bank = [a for a in rows(root, "bank_accounts") if a["asset_id"] == asset]
-    investments = rows(root, "investment_accounts")
+    bank = [a for a in records("bank_accounts") if a["asset_id"] == asset]
+    investments = records("investment_accounts")
     accounts = [a for a in investments if a["asset_id"] == asset]
-    brokerages = rows(root, "brokerage_investment_accounts")
+    brokerages = records("brokerage_investment_accounts")
     if len(bank) + len(accounts) != 1:
         return unavailable
     if bank:
@@ -193,7 +198,7 @@ def valuation(root, goal, code, today):
                 and r["status"] == "completed"
                 and not r.get("rejected_records")
                 and not r.get("conflicting_records")
-                for r in rows(root, "data_imports")
+                for r in records("data_imports")
             )
         ):
             return unavailable
@@ -210,7 +215,7 @@ def valuation(root, goal, code, today):
         ):
             return unavailable
         matches = [
-            r for r in rows(root, "managed_investment_accounts") if r["investment_account_id"] == identifier
+            r for r in records("managed_investment_accounts") if r["investment_account_id"] == identifier
         ]
         if len(matches) != 1:
             return unavailable
@@ -220,7 +225,7 @@ def valuation(root, goal, code, today):
         revision, method = str(stamp), "managed_investment_accounts.current_value"
     if not effective or value is None:
         return result(["Valoració o data absent."])
-    if not 0 <= (today - effective).days <= 7:
+    if catalogue is None and not 0 <= (today - effective).days <= 7:
         return result([f"Valoració antiga o futura ({effective}). Cal capital manual."])
     warning = "Valor total comunicat. No s’hi suma efectiu ni es verifica la part disponible."
     return result(

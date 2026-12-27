@@ -30,6 +30,18 @@ PATRIMONY_VIEWS = ("assets", "liabilities", "brokerage", "managed", "institution
 
 
 AGENT_SKILLS = [
+    AgentSkill(id="financial_planning_resources",name="Planning resources and contribution capacity",
+        description="Inspect funding limits, monthly capacity, overlap and simultaneous allocations across goals.",
+        tags=["finance","planning","requires:signed-context"],
+        examples=["Quins recursos financers tinc disponibles?", "Vull definir el capital disponible per als meus objectius.",
+        "Quina capacitat d'aportació mensual tinc?", "Comprova si aquests objectius comparteixen els mateixos diners.",
+        "Valida si puc finançar aquests objectius simultàniament.", "Quiero ver mis recursos financieros disponibles.",
+        "Calcula mi capacidad mensual de aportación.", "Comprueba si estoy asignando el mismo dinero a varios objetivos.",
+        "Show my financial planning resources.", "Define my monthly contribution capacity.",
+        "Validate the funding allocations for these financial goals.", "Do my planned contributions exceed monthly capacity?",
+        "Which planning resources overlap?", "Is this goal capital mapped to a funding resource?"]),
+    AgentSkill(id="save_planning_context",name="Confirm planning context",
+        description="Signed planning context transitions only.",tags=["finance","contextual-only"],examples=[]),
     AgentSkill(id="list_financial_simulations", name="Saved financial simulations",
         description="Find, reopen or compare previously saved financial goal simulations.",
         tags=["finance", "simulations", "requires:signed-context"],
@@ -44,7 +56,7 @@ AGENT_SKILLS = [
     AgentSkill(id="project_financial_goal", name="Project a financial goal",
         description="Simulate future accumulation, deadline funding, inflation or required monthly contributions for one financial goal.",
         tags=["finance", "goals", "projection", "requires:signed-context"],
-        examples=["Projecta aquest objectiu financer", "Quan podré assolir el meu objectiu?",
+        examples=["Projecta el meu objectiu financer", "Projecta aquest objectiu financer", "Quan podré assolir el meu objectiu?",
                   "Quant hauria d’estalviar cada mes?", "Podré arribar al meu objectiu abans del 2035?",
                   "Vull simular la rendibilitat del meu objectiu financer", "Vull veure una projecció dels meus objectius financers",
                   "Proyecta este objetivo financiero", "¿Cuándo podré alcanzar mi objetivo?",
@@ -363,7 +375,7 @@ _INPUTS = {
     ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID: [dict(field, verbatim=True) for field in (_RECORD, _CATEGORY)],
 }
 _DRAFTS = {CREATE_BUDGET, EDIT_BUDGET, CREATE_FINANCIAL_GOAL, FINANCIAL_ENTRY, EDIT_FINANCIAL_RECORD}
-_WRITES = _DRAFTS | {"manage_financial_simulations", MANAGE_CATEGORIES, ADD_CATEGORY, IMPORT_ATTACHED_FILE, AUTO_CATEGORIZE_JOURNAL_ENTRIES,
+_WRITES = _DRAFTS | {"save_planning_context", "manage_financial_simulations", MANAGE_CATEGORIES, ADD_CATEGORY, IMPORT_ATTACHED_FILE, AUTO_CATEGORIZE_JOURNAL_ENTRIES,
                      ASSIGN_JOURNAL_CATEGORY_BY_SELECTION, ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID}
 _EXCLUSIONS = {
     "project_financial_goal": ["Current goal status", "Monthly budget monitoring", "Current investment valuation"],
