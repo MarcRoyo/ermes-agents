@@ -62,6 +62,7 @@ from agent_skills import (
     READ_ATTACHED_FILE,
 )
 import monthly
+import goal_projection
 from budgets import list_budgets
 from financial_entry_budgets import budget_turn
 from financial_entry_goals import goal_turn
@@ -495,6 +496,11 @@ class FinancialAgent:
                     "label": "Finances mensuals", "description": "Compara imports previstos i registrats.",
                     "skills": [MONTHLY_OVERVIEW, QUERY_JOURNAL_ENTRIES], "workspaces": ["monthly_overview"],
                 }, {
+                    "version": 1, "type": goal_projection.ACTIVITY, "locale": "ca",
+                    "label": "Projeccions", "description": "Simula un objectiu financer.",
+                    "skills": [LIST_FINANCIAL_GOALS_WITH_STATUS, goal_projection.SKILL],
+                    "workspaces": ["financial.goal_list", "financial.goal_projection"], "icon": "table",
+                }, {
                     "version": 1, "type": "financial.budget_planning", "locale": "ca",
                     "label": "Pressupost mensual", "description": "Planifica les despeses per categoria.",
                     "skills": [MONTHLY_PLANNER, EDIT_BUDGET], "workspaces": ["monthly_plan"],
@@ -540,6 +546,15 @@ class FinancialAgentExecutor(AgentExecutor):
                     continue
                 skill = part.root.data.get("skill")
                 form = part.root.data.get("workspace_form")
+                if skill == goal_projection.SKILL:
+                    try:
+                        result, table = await asyncio.to_thread(
+                            goal_projection.run, context.get_user_input(), form, local_date())
+                    except (ValueError, KeyError, TypeError, OSError, DataSelectionError) as exc:
+                        result = str(exc) if isinstance(exc, ValueError) else "Revisa l’accés i torna a obrir la projecció."
+                        table = None
+                    await self.enqueue_result(event_queue, result, table)
+                    return
                 if skill == MANAGE_CATEGORIES:
                     result, table = await asyncio.to_thread(manager, form)
                     await self.enqueue_result(event_queue, result, table)
@@ -603,7 +618,8 @@ class FinancialAgentExecutor(AgentExecutor):
                                 raise ValueError("Invalid goal draft")
                             result, update = await asyncio.to_thread(goal_turn, root, context.get_user_input(), draft)
                         else:
-                            result, update = await asyncio.to_thread(list_goals, root, local_date())
+                            result, update = await asyncio.to_thread(
+                                list_goals, root, local_date(), interactive=part.root.data.get("workspace_edit_v1") is True)
                     except (DeltaError, OSError, KeyError, TypeError, ValueError):
                         result, update = "No he pogut processar els objectius financers.", None
                     await self.enqueue_result(event_queue, result, update)

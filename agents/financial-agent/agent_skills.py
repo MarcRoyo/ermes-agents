@@ -30,6 +30,16 @@ PATRIMONY_VIEWS = ("assets", "liabilities", "brokerage", "managed", "institution
 
 
 AGENT_SKILLS = [
+    AgentSkill(id="project_financial_goal", name="Project a financial goal",
+        description="Simulate future accumulation, deadline funding, inflation or required monthly contributions for one financial goal.",
+        tags=["finance", "goals", "projection", "requires:signed-context"],
+        examples=["Projecta aquest objectiu financer", "Quan podré assolir el meu objectiu?",
+                  "Quant hauria d’estalviar cada mes?", "Podré arribar al meu objectiu abans del 2035?",
+                  "Vull simular la rendibilitat del meu objectiu financer", "Vull veure una projecció dels meus objectius financers",
+                  "Proyecta este objetivo financiero", "¿Cuándo podré alcanzar mi objetivo?",
+                  "¿Cuánto tendría que ahorrar cada mes?", "Quiero simular diferentes aportaciones",
+                  "Project my financial goal", "When will I achieve this goal?",
+                  "How much do I need to contribute each month?", "Simulate the effect of inflation on my financial goal"]),
     AgentSkill(id=MONTHLY_OVERVIEW, name="Monthly financial overview",
         description="Show monthly finances and compare expenses by category with a budget. Read only.",
         tags=["finance", "budgets", "monthly"],
@@ -345,6 +355,7 @@ _DRAFTS = {CREATE_BUDGET, EDIT_BUDGET, CREATE_FINANCIAL_GOAL, FINANCIAL_ENTRY, E
 _WRITES = _DRAFTS | {MANAGE_CATEGORIES, ADD_CATEGORY, IMPORT_ATTACHED_FILE, AUTO_CATEGORIZE_JOURNAL_ENTRIES,
                      ASSIGN_JOURNAL_CATEGORY_BY_SELECTION, ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID}
 _EXCLUSIONS = {
+    "project_financial_goal": ["Current goal status", "Monthly budget monitoring", "Current investment valuation"],
     AUTO_CATEGORIZE_JOURNAL_ENTRIES: ["Grouping, listing, counting or totaling entries by category"],
     JOURNAL_CATEGORY_DISTRIBUTION: ["Assigning categories or applying categorization rules"],
     ASSIGN_JOURNAL_CATEGORY_BY_SELECTION: ["A journal entry identified by record UUID"],

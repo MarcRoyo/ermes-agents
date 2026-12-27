@@ -210,13 +210,14 @@ def progress(goal: dict, value: Decimal, today: date) -> str:
     return "Pendent"
 
 
-def list_goals(root: Path, today: date) -> tuple[str, dict | None]:
+def list_goals(root: Path, today: date, *, interactive=False) -> tuple[str, dict | None]:
     goals = rows(root, "financial_goals")
     if not goals:
         return "Encara no tens objectius financers.", None
     assets, liabilities = portfolio(root)
     result = []
-    for goal in sorted(goals, key=lambda g: g["created_at"]):
+    goals.sort(key=lambda g: g["created_at"])
+    for goal in goals:
         value, unit = valuation(goal, assets, liabilities)
         target = f"{OPERATORS[goal['comparison_operator']]} {goal['target_value']} {goal['target_currency'] or ''}".strip()
         state = {"active": "Actiu", "completed": "Completat", "cancelled": "Cancel·lat"}[goal["status"]]
@@ -225,7 +226,11 @@ def list_goals(root: Path, today: date) -> tuple[str, dict | None]:
                        GOAL_TYPES[goal["goal_type"]], scope_label(goal, assets), target, str(goal["target_date"] or "—"),
                        state, f"{value} {unit}" if value is not None else "—",
                        detail if goal["status"] == "active" else "—"])
-    return "Objectius financers", {
+    table = {
         "format": "table", "title": "Objectius financers",
         "columns": ["Nom", "Descripció", "Pla", "Tipus", "Àmbit", "Fita", "Termini", "Estat", "Valor actual", "Seguiment"], "rows": result,
     }
+    if interactive:
+        from goal_projection import choices
+        choices(table, goals)
+    return "Objectius financers", table
