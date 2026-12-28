@@ -67,6 +67,7 @@ import simulations
 import planning_workspace as planning_ui
 import plan_workspace as plans
 import baseline_workspace as baselines
+import monitoring_workspace as monitoring
 from budgets import list_budgets
 from financial_entry_budgets import budget_turn
 from financial_entry_goals import goal_turn
@@ -505,6 +506,10 @@ class FinancialAgent:
                     "skills": [LIST_FINANCIAL_GOALS_WITH_STATUS, goal_projection.SKILL, simulations.LIST, simulations.WRITE, planning_ui.READ, planning_ui.WRITE, plans.READ, plans.WRITE, baselines.READ],
                     "workspaces": ["financial.goal_list", "financial.goal_projection", "financial.projection_configurations", "financial.resource_management", "financial.allocation_validation", "financial.plan_management", "financial.plan_editor", "financial.approved_baseline"], "icon": "table",
                 }, {
+                    "version": 1, "type": monitoring.ACTIVITY, "locale": "ca",
+                    "label": "Seguiment financer", "description": "Compara observacions i expectatives aprovades.",
+                    "skills": [monitoring.READ, monitoring.WRITE], "workspaces": ["financial.plan_monitoring"], "icon": "table",
+                }, {
                     "version": 1, "type": "financial.budget_planning", "locale": "ca",
                     "label": "Pressupost mensual", "description": "Planifica les despeses per categoria.",
                     "skills": [MONTHLY_PLANNER, EDIT_BUDGET], "workspaces": ["monthly_plan"],
@@ -550,10 +555,10 @@ class FinancialAgentExecutor(AgentExecutor):
                     continue
                 skill = part.root.data.get("skill")
                 form = part.root.data.get("workspace_form")
-                if skill in (goal_projection.SKILL, simulations.LIST, simulations.WRITE, planning_ui.READ, planning_ui.WRITE, plans.READ, plans.WRITE, baselines.READ):
+                if skill in (goal_projection.SKILL, simulations.LIST, simulations.WRITE, planning_ui.READ, planning_ui.WRITE, plans.READ, plans.WRITE, baselines.READ, monitoring.READ, monitoring.WRITE):
                     try:
                         result, table = await asyncio.to_thread(
-                            baselines.run if skill == baselines.READ else plans.run if skill in (plans.READ, plans.WRITE) else planning_ui.run if skill in (planning_ui.READ, planning_ui.WRITE) else goal_projection.run,
+                            monitoring.run if skill in (monitoring.READ, monitoring.WRITE) else baselines.run if skill == baselines.READ else plans.run if skill in (plans.READ, plans.WRITE) else planning_ui.run if skill in (planning_ui.READ, planning_ui.WRITE) else goal_projection.run,
                             context.get_user_input(), form, local_date(), skill)
                     except (ValueError, KeyError, TypeError, OSError, DataSelectionError) as exc:
                         result = str(exc) if isinstance(exc, ValueError) else "Revisa l’accés i torna a obrir la projecció."

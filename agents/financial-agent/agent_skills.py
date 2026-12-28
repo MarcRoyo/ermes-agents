@@ -30,6 +30,12 @@ PATRIMONY_VIEWS = ("assets", "liabilities", "brokerage", "managed", "institution
 
 
 AGENT_SKILLS = [
+    AgentSkill(id="monitor_financial_plan",name="Long-term financial monitoring",
+        description="Inspect monthly actual observations, deviation attribution and updated forecasts against approved baselines.",
+        tags=["finance","planning","requires:signed-context"],
+        examples=['Com va el meu pla financer?', 'Ens estem desviant del pla financer?', 'Quants diners hem aportat respecte al que teníem previst?', 'Actualitza la previsió dels meus objectius financers.', 'Quins objectius financers van endarrerits?', 'Per què ens estem desviant del pla?', "Mostra'm les desviacions del pla financer original.", '¿Cómo va mi plan financiero?', '¿Nos estamos desviando de nuestros objetivos financieros?', 'Actualiza la previsión de mi plan financiero.', '¿Cuánto hemos aportado respecto a lo previsto?', 'Explícame las desviaciones de mi estrategia financiera.', 'How is my financial plan progressing?', 'Are we behind our approved financial strategy?', 'Update my long-term financial forecast.', 'Compare actual contributions with planned contributions.', 'Explain the deviations from my financial baseline.', 'Show the actual financial observations for my plan.', 'Which financial observations are missing from my plan?', 'Attribute actual balances to my virtual financial pools.', 'Show the unexplained residual in my financial plan.', 'Compare current and forecast deviations for my financial plan.']),
+    AgentSkill(id="confirm_financial_observation",name="Confirm financial evidence",
+        description="Explicit signed monitoring confirmations only.",tags=["finance","contextual-only"],examples=[]),
     AgentSkill(id="financial_baselines",name="Approved financial strategies",
         description="Inspect active and historical financial baselines or begin explicit approval, replacement or termination review.",
         tags=["finance","planning","requires:signed-context"],
@@ -386,7 +392,7 @@ _INPUTS = {
     ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID: [dict(field, verbatim=True) for field in (_RECORD, _CATEGORY)],
 }
 _DRAFTS = {CREATE_BUDGET, EDIT_BUDGET, CREATE_FINANCIAL_GOAL, FINANCIAL_ENTRY, EDIT_FINANCIAL_RECORD}
-_WRITES = _DRAFTS | {"manage_financial_plans", "save_planning_context", "manage_financial_simulations", MANAGE_CATEGORIES, ADD_CATEGORY, IMPORT_ATTACHED_FILE, AUTO_CATEGORIZE_JOURNAL_ENTRIES,
+_WRITES = _DRAFTS | {"confirm_financial_observation", "manage_financial_plans", "save_planning_context", "manage_financial_simulations", MANAGE_CATEGORIES, ADD_CATEGORY, IMPORT_ATTACHED_FILE, AUTO_CATEGORIZE_JOURNAL_ENTRIES,
                      ASSIGN_JOURNAL_CATEGORY_BY_SELECTION, ASSIGN_JOURNAL_CATEGORY_BY_RECORD_ID}
 _EXCLUSIONS = {
     "project_financial_goal": ["Current goal status", "Monthly budget monitoring", "Current investment valuation"],

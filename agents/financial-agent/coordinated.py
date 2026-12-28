@@ -189,7 +189,7 @@ def normalize(plan):
     return start, stop, targets, pools, limits, events, schedules, overrides
 
 
-def project(plan, identity=None, revision=None):
+def project(plan, identity=None, revision=None, *, continuation=None):
     with localcontext(CONTEXT) as ctx:
         start, stop, targets, pools, limits, events, schedules, overrides = normalize(plan)
         factors = {}
@@ -235,6 +235,13 @@ def project(plan, identity=None, revision=None):
             free[k] = D(l.amount) - total(D(p.opening) for p in pools.values() if p.resource == k)
             require(free[k] >= 0, "El capital inicial supera el límit del recurs " + l.resource.name)
         balances = {k: D(p.opening) for k, p in pools.items()}
+        if continuation is not None:
+            cutoff, actual = continuation
+            require(start <= cutoff < stop and cutoff == end_of_month(cutoff), "Tall no vàlid.")
+            require(actual.keys() == pools.keys() and all(v >= 0 and v == v.quantize(CENT) for v in actual.values()), "Saldos incomplets.")
+            start = cutoff
+            balances = actual.copy()
+            free = {}
         rates = {k: rate(p.rate) for k, p in pools.items()}
         cap = plan.context.capacity
         net, available = cap.totals() if cap else (None, None)
@@ -414,6 +421,9 @@ def project(plan, identity=None, revision=None):
             cursor = d
         for k, t in targets.items():
             out = outcomes[k]
+            if continuation is not None and (day(t.deadline) <= start or (t.behavior == "spend" and not out["scheduled"])):
+                del outcomes[k]
+                continue
             if t.behavior == "spend":
                 require(out["scheduled"] > 0, "Afegeix la despesa prevista per a " + t.goal.name)
                 out["shortfall"] = out["unfunded"]
@@ -440,6 +450,10 @@ def project(plan, identity=None, revision=None):
             free=free,
             issue_count=len(issues),
         )
+        if continuation is not None:
+            summary["policy"] = "continuation-eom/1"
+            raw = json.dumps([summary["policy"], fingerprint(plan), str(start), actual], sort_keys=True, default=str)
+            summary["fingerprint"] = hashlib.sha256(raw.encode()).hexdigest()
         return dict(
             id=identity,
             revision=revision,
